@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { detectPitch, hzToPitch } from './audio';
 import { AudioEngine } from './audioEngine';
 import type { MicState } from './audioEngine';
-import { C_MAJOR_SCALE, beatDurationMs, midiToSpelling, spellingLabel } from './domain';
+import { C_MAJOR_SCALE, midiToSpelling, spellingLabel } from './domain';
 import { Metronome } from './metronome';
 import { Score } from './notation';
+import { detectOnsets, evaluateRhythm, roundedMeanAbsolute } from './rhythm';
 import { buildRunnerPlan, runnerStateAt } from './runner';
 import type { RunnerPhase, RunnerPlan } from './runner';
 import { getBest, getResults, saveResult } from './storage';
 import type { Result } from './storage';
+import { PITCH_ANALYSIS_INTERVAL_MS, SpectralFluxMeter, shortWindowRms } from './take';
+import type { PitchObservation, TakeFrame } from './take';
 import { TunerTracker, UNRELIABLE_READING, tunerDisplay } from './tuner';
 import type { TunerDisplay, TunerReading } from './tuner';
 
@@ -62,6 +65,15 @@ const median = (values: number[]) => {
   return sorted[Math.floor(sorted.length / 2)];
 };
 
+interface LiveDebug {
+  timeMs: number;
+  rms: number;
+  flux: number;
+  pitch: PitchObservation | null;
+}
+
+const formatSignedMs = (ms: number) => `${ms > 0 ? '+' : ''}${String(Math.round(ms))} ms`;
+
 export default function App() {
   const [tempo, setTempo] = useState(C_MAJOR_SCALE.tempoBpm);
   const [written, setWritten] = useState(true);
@@ -78,6 +90,8 @@ export default function App() {
   const [last, setLast] = useState<Result | null>(null);
   const [restartOnMistake, setRestartOnMistake] = useState(false);
   const [metronomeOn, setMetronomeOn] = useState(true);
+  const [debugOn, setDebugOn] = useState(false);
+  const [liveDebug, setLiveDebug] = useState<LiveDebug | null>(null);
 
   const engineRef = useRef<AudioEngine | null>(null);
   const trackerRef = useRef<TunerTracker | null>(null);
@@ -87,11 +101,11 @@ export default function App() {
   const phaseRef = useRef<RunnerPhase>('idle');
   const metronomeRef = useRef<Metronome | null>(null);
   const noteSamples = useRef<number[][]>([]);
-  const noteOnsets = useRef<(number | null)[]>([]);
-  const noteSeen = useRef<boolean[]>([]);
+  const takeFrames = useRef<TakeFrame[]>([]);
   const lastAnalysis = useRef(0);
   const doneRef = useRef(false);
   const startPendingRef = useRef(false);
+  const debugRef = useRef(false);
 
   const getEngine = useCallback(() => {
     engineRef.current ??= new AudioEngine();
@@ -106,12 +120,16 @@ export default function App() {
   const running = phase === 'countin' || phase === 'playing';
   const effectiveActive = debugIndex >= 0 ? debugIndex : active;
 
+  useEffect(() => {
+    debugRef.current = debugOn;
+  }, [debugOn]);
+
   const marks = useMemo(
     () =>
       last?.notes.map((n) =>
         n.pitchStatus === 'green' && n.rhythmStatus === 'green'
           ? 'green'
-          : n.pitchStatus === 'red' || n.rhythmStatus === 'red'
+          : n.pitchStatus === 'red' || n.rhythmStatus === 'red' || n.rhythmStatus === 'missing'
             ? 'red'
             : 'orange',
       ) ?? [],
@@ -162,14 +180,16 @@ export default function App() {
     metronomeRef.current?.stop();
     metronomeRef.current = null;
 
+    const frames = takeFrames.current;
+    takeFrames.current = [];
+
     const audio = await engineRef.current?.stopRecording();
 
-    const plan = planRef.current;
-    const beatMs = plan?.beatMs ?? beatDurationMs(C_MAJOR_SCALE, tempo);
+    const onsets = detectOnsets(frames);
+    const rhythm = evaluateRhythm(C_MAJOR_SCALE, onsets, tempo);
     const rows = events.map((event, i) => {
       const cents = median(noteSamples.current[i] ?? []);
-      const onset = noteOnsets.current[i];
-      const onsetMs = onset === null ? null : onset - i * beatMs;
+      const rhythmNote = rhythm.notes[i];
       return {
         target: spellingLabel(event.concert),
         played:
@@ -177,13 +197,11 @@ export default function App() {
             ? null
             : spellingLabel(midiToSpelling(Math.round(event.concertMidi + cents / 100))),
         cents: cents === null ? null : Math.round(cents),
-        onsetMs: onsetMs === null ? null : Math.round(onsetMs),
+        onsetMs: rhythmNote.onsetMs,
         pitchStatus: cents === null ? 'red' : status(Math.abs(cents), 15, 35),
-        rhythmStatus: onsetMs === null ? 'red' : status(Math.abs(onsetMs), 40, 100),
+        rhythmStatus: rhythmNote.status,
       };
     });
-    const pitchDeviations = rows.map((row) => Math.abs(row.cents ?? 999));
-    const rhythmDeviations = rows.map((row) => Math.abs(row.onsetMs ?? 999));
     const noteCount = events.length;
     const pitchGreen = rows.filter((row) => row.pitchStatus === 'green').length;
     const rhythmGreen = rows.filter((row) => row.rhythmStatus === 'green').length;
@@ -194,10 +212,11 @@ export default function App() {
       tempo,
       pitchGreen,
       rhythmGreen,
-      pitchAvg: Math.round(pitchDeviations.reduce((a, b) => a + b, 0) / noteCount),
-      rhythmAvg: Math.round(rhythmDeviations.reduce((a, b) => a + b, 0) / noteCount),
+      pitchAvg: roundedMeanAbsolute(rows.map((row) => row.cents)),
+      rhythmAvg: roundedMeanAbsolute(rows.map((row) => row.onsetMs)),
       allGreen,
       notes: rows,
+      extraOnsetsMs: rhythm.extraOnsetsMs.map(Math.round),
       audio: audio ?? undefined,
     };
     await saveResult(result);
@@ -216,38 +235,17 @@ export default function App() {
     const analyser = engine?.analyser;
     if (!ctx || !analyser) return;
     const buffer = new Float32Array(analyser.fftSize);
+    const frequencyBuffer = new Float32Array(analyser.frequencyBinCount);
+    const fluxMeter = new SpectralFluxMeter(ctx.sampleRate, analyser.fftSize);
     const tracker = getTracker();
-
-    const analyse = (now: number): number | null => {
-      if (now - lastAnalysis.current <= 45) return null;
-      lastAnalysis.current = now;
-      analyser.getFloatTimeDomainData(buffer);
-      const detected = detectPitch(buffer, ctx.sampleRate);
-      if (!detected) {
-        setTuner(tracker.update(null, now));
-        return null;
-      }
-      const pitch = hzToPitch(detected.frequency);
-      setTuner(
-        tracker.update(
-          {
-            frequency: detected.frequency,
-            midi: pitch.midi,
-            clarity: detected.clarity,
-            time: now,
-          },
-          now,
-        ),
-      );
-      return pitch.midi;
-    };
 
     const tick = () => {
       if (doneRef.current) return;
       const plan = planRef.current;
       if (!plan) return;
 
-      const elapsedMs = Math.max(0, (ctx.currentTime - originSecRef.current) * 1000);
+      const rawElapsedMs = (ctx.currentTime - originSecRef.current) * 1000;
+      const elapsedMs = Math.max(0, rawElapsedMs);
       const runner = runnerStateAt(plan, elapsedMs);
       const now = ctx.currentTime * 1000;
 
@@ -261,19 +259,67 @@ export default function App() {
         setPhase(runner.phase);
       }
 
+      analyser.getFloatTimeDomainData(buffer);
+      const rms = shortWindowRms(buffer);
+      let flux = 0;
+      if (rawElapsedMs >= 0) {
+        analyser.getFloatFrequencyData(frequencyBuffer);
+        flux = fluxMeter.update(frequencyBuffer);
+      }
+
+      let midi: number | null = null;
+      let pitchObservation: PitchObservation | null = null;
+      if (now - lastAnalysis.current > PITCH_ANALYSIS_INTERVAL_MS) {
+        lastAnalysis.current = now;
+        const detected = detectPitch(buffer, ctx.sampleRate);
+        if (!detected) {
+          setTuner(tracker.update(null, now));
+        } else {
+          const pitch = hzToPitch(detected.frequency);
+          midi = pitch.midi;
+          pitchObservation = {
+            frequencyHz: detected.frequency,
+            midi: pitch.midi,
+            clarity: detected.clarity,
+          };
+          setTuner(
+            tracker.update(
+              {
+                frequency: detected.frequency,
+                midi: pitch.midi,
+                clarity: detected.clarity,
+                time: now,
+              },
+              now,
+            ),
+          );
+        }
+        if (debugRef.current) {
+          setLiveDebug({
+            timeMs: rawElapsedMs - plan.exerciseStartMs,
+            rms,
+            flux,
+            pitch: pitchObservation,
+          });
+        }
+      }
+
+      if (rawElapsedMs >= 0) {
+        takeFrames.current.push({
+          timeMs: rawElapsedMs - plan.exerciseStartMs,
+          rms,
+          flux,
+          pitch: pitchObservation,
+        });
+      }
+
       if (runner.phase === 'playing') {
         const idx = runner.activeIndex;
         setActive(idx);
         setCount(0);
-
-        const midi = analyse(now);
         if (midi !== null && elapsedMs < plan.notesEndMs && idx >= 0 && idx < events.length) {
           const target = events[idx].concertMidi;
           noteSamples.current[idx].push((midi - target) * 100);
-          if (!noteSeen.current[idx]) {
-            noteSeen.current[idx] = true;
-            noteOnsets.current[idx] = elapsedMs - plan.exerciseStartMs;
-          }
           if (
             restartOnMistake &&
             Math.abs(midi - target) > 1.6 &&
@@ -286,7 +332,6 @@ export default function App() {
         }
       } else {
         setCount(runner.countInRemaining);
-        analyse(now);
       }
       raf.current = requestAnimationFrame(tick);
     };
@@ -348,8 +393,9 @@ export default function App() {
 
       doneRef.current = false;
       noteSamples.current = events.map(() => []);
-      noteOnsets.current = events.map(() => null);
-      noteSeen.current = events.map(() => false);
+      takeFrames.current = [];
+      lastAnalysis.current = 0;
+      setLiveDebug(null);
 
       const plan = buildRunnerPlan(C_MAJOR_SCALE, tempo);
       const originSec = ctx.currentTime + RUN_LEAD_SEC;
@@ -395,6 +441,7 @@ export default function App() {
   const display = tunerDisplay(tuner, written ? 'written' : 'concert');
   const micHelp = micHelpText(mic, micMessage);
   const caption = tunerCaption(display, mic);
+  const extraOnsets = last?.extraOnsetsMs ?? [];
 
   return (
     <main className="app-shell">
@@ -543,6 +590,58 @@ export default function App() {
               Clear
             </button>
           </div>
+          <div className="debug-note">
+            <label>
+              Debug readout <b>{debugOn ? 'ON' : 'OFF'}</b>
+            </label>
+            <button
+              aria-pressed={debugOn}
+              onClick={() => {
+                setDebugOn((on) => !on);
+              }}
+            >
+              {debugOn ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          {debugOn && running && (
+            <div className="debug-readout">
+              <span>
+                Frame:{' '}
+                {liveDebug
+                  ? `t ${formatSignedMs(liveDebug.timeMs)} · RMS ${liveDebug.rms.toFixed(4)} · flux ${liveDebug.flux.toFixed(3)}`
+                  : '—'}
+              </span>
+              <span>
+                Raw pitch:{' '}
+                {liveDebug?.pitch
+                  ? `${spellingLabel(midiToSpelling(Math.round(liveDebug.pitch.midi)))} · ${liveDebug.pitch.midi.toFixed(2)} MIDI · ${liveDebug.pitch.frequencyHz.toFixed(1)} Hz · clarity ${liveDebug.pitch.clarity.toFixed(2)}`
+                  : '—'}
+              </span>
+            </div>
+          )}
+          {debugOn && !running && last && (
+            <div className="debug-readout">
+              <span>Detected onsets</span>
+              <div className="debug-onsets">
+                {last.notes.flatMap((note, i) =>
+                  note.onsetMs === null ? (
+                    []
+                  ) : (
+                    <span key={`note-${String(i)}`}>
+                      note {i + 1}: {formatSignedMs(note.onsetMs)}
+                    </span>
+                  ),
+                )}
+                {extraOnsets.map((ms, i) => (
+                  <span key={`extra-${String(i)}`}>extra @ {formatSignedMs(ms)}</span>
+                ))}
+                {last.notes.every((note) => note.onsetMs === null) && extraOnsets.length === 0 && (
+                  <span>none</span>
+                )}
+              </div>
+            </div>
+          )}
+          {debugOn && !running && !last && <div className="debug-readout">No capture yet.</div>}
           <div className="score-footer">
             <span>
               <i className="dot gold" /> CURRENT NOTE
@@ -736,17 +835,35 @@ export default function App() {
             <div className="kpi">
               <span>AVG. PITCH DEVIATION</span>
               <strong>
-                {last.pitchAvg}
-                <small>¢</small>
+                {last.pitchAvg === null ? (
+                  '—'
+                ) : (
+                  <>
+                    {last.pitchAvg}
+                    <small>¢</small>
+                  </>
+                )}
               </strong>
             </div>
             <div className="kpi">
               <span>AVG. ONSET DEVIATION</span>
               <strong>
-                {last.rhythmAvg}
-                <small>ms</small>
+                {last.rhythmAvg === null ? (
+                  '—'
+                ) : (
+                  <>
+                    {last.rhythmAvg}
+                    <small>ms</small>
+                  </>
+                )}
               </strong>
             </div>
+          </div>
+          <div className="extra-summary">
+            Extra notes: {String(extraOnsets.length)}
+            {extraOnsets.length > 0 && (
+              <span> · {extraOnsets.map((ms) => formatSignedMs(ms)).join(', ')}</span>
+            )}
           </div>
           <div className="note-results">
             <div className="table-head">

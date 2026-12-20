@@ -7,8 +7,8 @@ export interface Result {
   tempo: number;
   pitchGreen: number;
   rhythmGreen: number;
-  pitchAvg: number;
-  rhythmAvg: number;
+  pitchAvg: number | null;
+  rhythmAvg: number | null;
   allGreen: boolean;
   notes: {
     target: string;
@@ -18,6 +18,7 @@ export interface Result {
     pitchStatus: string;
     rhythmStatus: string;
   }[];
+  extraOnsetsMs?: number[];
   audio?: Blob;
 }
 

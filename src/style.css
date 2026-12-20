@@ -710,6 +710,17 @@ body {
 .status-text.red {
   color: #dd766e;
 }
+.status-text.missing {
+  color: #8b9894;
+  font-style: italic;
+}
+.extra-summary {
+  margin: 12px 0 4px;
+  font:
+    10px 'DM Mono',
+    monospace;
+  color: #aab5ae;
+}
 .history .panel-head {
   align-items: center;
 }
@@ -891,6 +902,21 @@ footer span {
     10px 'DM Mono',
     monospace;
   cursor: pointer;
+}
+.debug-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  font:
+    10px 'DM Mono',
+    monospace;
+  color: #9eaaa4;
+}
+.debug-onsets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 .metronome-control {
   min-width: 120px;
