@@ -42,6 +42,10 @@ describe('summarizeTake', () => {
     expect(summarizeTake([row('green', 'red')], 100).allGreen).toBe(false);
     expect(summarizeTake([row('green', 'missing')], 100).allGreen).toBe(false);
   });
+
+  it('treats an empty take as not all-green', () => {
+    expect(summarizeTake([], 100).allGreen).toBe(false);
+  });
 });
 
 describe('qualifiesForPersonalBest', () => {

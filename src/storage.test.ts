@@ -121,6 +121,17 @@ describe('personal-best rule', () => {
     expect(outcome.isPersonalBest).toBe(false);
     expect(await getBest()).toBe(100);
   });
+
+  it('derives the verdict from the notes, not the stored allGreen field', async () => {
+    const base = makeResult(100);
+    const inconsistent: Result = {
+      ...base,
+      allGreen: true,
+      notes: base.notes.map((note, i) => (i === 0 ? { ...note, pitchStatus: 'red' } : note)),
+    };
+    expect((await saveResult(inconsistent)).isPersonalBest).toBe(false);
+    expect(await getBest()).toBeNull();
+  });
 });
 
 describe('quota handling', () => {
@@ -144,6 +155,18 @@ describe('quota handling', () => {
     });
     expect(await getResults()).toEqual([]);
     expect(await getBest()).toBeNull();
+  });
+
+  it('rethrows a quota error without retrying when there is no audio to drop', async () => {
+    const attempts: string[] = [];
+    fakeDb.setPutError((store) => {
+      attempts.push(store);
+      return namedError('QuotaExceededError');
+    });
+    await expect(saveResult(makeResult(100))).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+    });
+    expect(attempts).toEqual(['results']);
   });
 
   it('rethrows non-quota errors without retrying', async () => {

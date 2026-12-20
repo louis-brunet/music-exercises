@@ -38,7 +38,10 @@ export const summarizeTake = (rows: readonly TakeRow[], tempoBpm: number): TakeS
     pitch,
     rhythm,
     totalEvaluated: rows.length,
-    allGreen: rows.every((row) => row.pitchStatus === 'green' && row.rhythmStatus === 'green'),
+    // An empty take is never all-green: every() on [] is vacuously true without the length guard.
+    allGreen:
+      rows.length > 0 &&
+      rows.every((row) => row.pitchStatus === 'green' && row.rhythmStatus === 'green'),
     tempoBpm,
   };
 };
