@@ -524,7 +524,29 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 
 ## Pre-Task 5 — Full pYIN adoption + recording fixtures
 
-**Status:** planned (user approved full adoption before Task 5). No source changes in this planning step. Scope: replace the custom raw pitch/onset pipeline with `@audio/pitch-pyin@2.1.0` (offline `notes()` for exercises, single-frame `pyin()` for the live tuner), capture raw PCM via AudioWorklet, evaluate pYIN notes offline after finish, remove experimental restart-on-mistake/live exercise analysis, and make the real recordings automated fixtures. Keep custom musical domain, expected-note assignment, scoring rules/thresholds, runner/metronome, recording blob, storage/PB/results flow, tuner smoothing/display, and written/concert transposition.
+**Status:** implemented, reviewed (no blockers/majors), committed on `main`; e2e harness added. Live real-microphone manual validation still pending with user.
+**Commits:**
+
+- `e81b8d1` chore: add real recording fixtures and README
+- `6c413d4` feat: adopt pitch-pyin for tuner and offline exercise analysis
+- `f692398` fix: close pYIN adoption review minors
+- `7f0e726` chore: add Playwright e2e harness with aligned recording fixtures
+- docs commit recording this update
+
+**What landed:** exact `@audio/pitch-pyin@2.1.0` dependency (+ `fourier-transform@2.8.0`, MIT); four `.m4a` originals + derived mono 48 kHz 16-bit `.wav` fixtures + concise `data/recordings/README.md` (`*:Zone.Identifier` ignored); `src/wav.ts` parser/loader + ambient node-fs/worklet types; `src/pyin.ts` canonical offline wrapper/capture slicing mapping; `src/evaluation.ts` + generic `assignDetections` in `src/rhythm.ts` (rhythm semantics preserved, pitch cents from matched note `frequencyHz` vs expected concert MIDI A4=440, missing/extras, latency offset 0); tuner `detectPitch` now pYIN single-frame on latest 2048 samples (clarity gate 0.4 provisional, RMS floor 0.001, gain 9 kept for tuner), `TunerTracker` unchanged; AudioWorklet `src/pcmCaptureWorklet.ts` raw mono PCM capture (chunks with absolute `frame`, start/stop ack) wired pre-gain in `AudioEngine` with zero-gain sink, `src/pyinWorker.ts` + `src/pyinClient.ts` Worker with buffer transfer; App `evaluating` phase, `EVALUATING…` disabled button, start awaits capture, finish slices pre-roll around exercise start (origin + plan.exerciseStartMs), runs Worker pYIN → evaluateTake → Result/save/history, error path returns to done without saving; recording blob preserved; tuner live during idle/count-in/playing/trailing rest; debug panel shows pYIN live detection + post-finish assignments/extras; restart-on-mistake and live exercise pitch/flux sampling removed; `src/take.ts`, `src/take.test.ts`, custom `detectOnsets`/detector tests deleted; `README.md` refreshed (pYIN, one-bar count-in, tests/e2e, limitations).
+
+**Verification (pYIN step):** `npm test` 118/118 pass across 10 files (~1.5 s, real fixture pYIN analysis + tuner frames + evaluator/engine fakes); `npm run build` pass, emits separate worklet (~1.1 kB) and worker (~12 kB) assets; `npm run lint` clean; `git diff --check` clean; `graphify update .` rebuilt. Browser smoke via `browse` MCP verified panel/debug/controls/no restart toggle and worklet/worker URLs served; real-mic worklet/worker flow left for user manual test.
+
+**Review:** no blockers/majors. Minors fixed in `f692398`: one-shot capture failure state (no stale rethrow from later stop), worklet port `.close()`/partial-init `source.disconnect(node)` cleanup, README pitch/span precision; audioEngine fake tests added. Remaining coverage gap (non-blocking): direct worker/worklet protocol unit tests absent (e2e now exercises real browser path; fakes cover engine side).
+
+**Playwright e2e harness (`7f0e726`, user-approved):**
+
+- `@playwright/test@1.66.1` exact devDependency; `playwright.config.mjs`: production preview webServer (`npm run build && npm run preview -- --port 4173 --strictPort`), Chromium `channel: 'chromium'` new headless with fake-media flags, `permissions: ['microphone']`, `workers: 1`, 60 s timeout, trace/screenshot on failure, projects per fake-mic WAV.
+- `e2e/prepare-audio.mjs` aligned-WAV generator (pure Node, no ffmpeg): prepends digital silence to committed WAVs → ignored `e2e/.generated/<clip>-aligned.wav`; formula target exercise start `0.06 + 4×600 ms = 2.46 s` minus clip anchor (tongued 0.893 s → +1.567 s; slurred 1.239 → +1.221; missing 1.251 → +1.209; mismatched 1.226 → +1.234).
+- Specs (`.e2e.mjs` so Vitest ignores them): `tuner.e2e.mjs` (raw tongued playback → mic LIVE + reliable expected written C-major note/cents/Hz), manual Finish on raw tongued (15 rows, detected notes, history saved); `missing-notes.e2e.mjs` (aligned missing-notes auto-finish: rows 6–11 `['—','Missed','—','missing']`, other 9 matched, extras 0, not PB, IndexedDB result with non-empty audio blob, reload retains history, console clean); `slurred.e2e.mjs` (aligned slurred auto-finish: 15 rows played, soft 14th-note C4 present, extras 0, not all-green). Helpers ignore automatic favicon 404.
+- Scripts: `"e2e": "node e2e/prepare-audio.mjs && playwright test"`. Ignore/prettier entries for `test-results/`, `playwright-report/`, `blob-report/`, `e2e/.generated/`; `.lintstagedrc.json` now also lints/formats js/mjs/cjs.
+- Ran `npm run e2e` (with container libasound workaround `LD_LIBRARY_PATH=/tmp/opencode/pw-libs/extracted/usr/lib/x86_64-linux-gnu` because system `libasound.so.2` missing and sudo unavailable; normal machines may need `npx playwright install-deps chromium`): **4 passed in 36.6 s** (orchestrator run; implementer ran 4 passed in 36.9/36.5/37.1 s across three runs). Chromium downloaded to `~/.cache/ms-playwright` (~208 MiB). E2E is optional/manual, not pre-commit/CI. Real-mic behavior/visual review via `browse` MCP remains manual.
+- Root `README.md` refreshed with current feature summary, test/e2e instructions, updated POC limitations.
 
 **Locked defaults (ready to implement; flag only if user disagrees):**
 
