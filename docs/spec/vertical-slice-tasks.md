@@ -175,7 +175,7 @@ This is the calibration-heavy task. Budget iteration time.
 - Missing-note grace period. Recommended: half a beat past the expected onset, then missing.
 - Input-latency handling. Input latency alone can exceed 40 ms on desktop. Plan a calibration step or explicitly widen the threshold. Do not silently shift timings.
 
-**Calibration/fine-tuning follow-up (deferred):** onset-detector constants (`ONSET_RMS_RISE_RATIO`, `ONSET_FLUX_FLOOR`, `ONSET_FLUX_CLEAR_FLOOR`, `ONSET_FLUX_RISE_RATIO`, `ONSET_BASELINE_WINDOW_MS`, `PITCH_CONFIRM_MS`, `ONSET_REFRACTORY_MS`, pitch-change thresholds) are starting defaults. Fine-tune the custom analysis pipeline against real trumpet/headset recordings later (sample clips in `data/recordings/`). Live in-exercise analysis/restart-on-mistake is not a hard requirement — it is a nice-to-have and the experimental toggle may be removed.
+**Calibration/fine-tuning follow-up (deferred until after Tasks 5–6):** the pYIN adoption (Pre-Task 5) replaced the custom onset detector. User quick-test feedback: the new flow works, but input latency needs calibration and the 40/100 ms rhythm thresholds may need loosening. After the remaining planned tasks, revisit explicit latency calibration (offset flow/UI), rhythm-threshold review, pYIN onset timing/tuner clarity gate `PITCH_CLARITY_THRESHOLD` (provisional 0.4), and fine-tuning against `data/recordings/` plus more real trumpet/headset/room recordings. Live in-exercise analysis/restart-on-mistake remains removed.
 
 ---
 
@@ -279,8 +279,8 @@ If this task grows, split it into 6a (results + PB) and 6b (persistence + histor
 - Cloud sync or accounts.
 - Mobile layout.
 - Full analytics dashboard.
-- AudioWorklet, unless main-thread detection proves too slow.
-- Fine-tuning tuner detection constants (gain, RMS floor, YIN/clarity thresholds, stale timeout) across microphones, registers, and room noise once more real trumpet recordings are available.
+- AudioWorklet/worker tuning beyond the current raw PCM capture + pYIN worker if profiling shows a need.
+- **Post-Tasks 5–6 calibration pass (deferred):** explicit input-latency calibration flow/offset and review of the 40/100 ms rhythm thresholds against measured microphone latency (deviations currently stay truthful; `latencyOffsetMs` defaults to 0, no hidden shift). Also fine-tune pYIN onset timing, tuner clarity gate (`PITCH_CLARITY_THRESHOLD`), and fragment/extra behavior across microphones, registers, and room noise using `data/recordings/` and new real recordings.
 
 ---
 

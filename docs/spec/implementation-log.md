@@ -524,7 +524,7 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 
 ## Pre-Task 5 — Full pYIN adoption + recording fixtures
 
-**Status:** implemented, reviewed (no blockers/majors), committed on `main`; e2e harness added. Live real-microphone manual validation still pending with user.
+**Status:** implemented, reviewed (no blockers/majors), committed on `main`; e2e harness added. User quick-tested the real app: flow works; latency calibration and possible rhythm-threshold loosening deferred to the post-Tasks 5–6 calibration pass.
 **Commits:**
 
 - `e81b8d1` chore: add real recording fixtures and README
@@ -672,3 +672,17 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 - **Deletion scope:** `take.ts`/`take.test.ts` and custom `detectOnsets` are deleted rather than kept as fallback (full adoption decision); Task 4 docs/log notes should be updated by orchestrator later. Removal of restart-on-mistake UI matches user decision; spec open decision remains for future passage reset.
 - **Working-agreement exception:** `@audio/pitch-pyin@2.1.0` (+ `fourier-transform`) is the only new runtime dependency approved for this step; no new test/dev dependencies (`@types/node` avoided via minimal ambient declaration). No network at runtime.
 - **Open confirmations (non-blocking defaults chosen):** (a) commit both `.m4a` originals and `.wav` fixtures (~5.6 MB total) vs WAVs only; (b) Worker-required error path vs optional main-thread fallback; (c) capture worklet failure aborting Start vs tuner-only degraded mode. Defaults above are recommended; flag if different behavior is preferred before implementation.
+
+## Deferred calibration backlog (after Tasks 5–6)
+
+User quick-tested the pYIN adoption in the real app: the rest works, but **latency does need to be calibrated**, and the **rhythm thresholds (currently 40/100 ms) may need loosening**. Keep these for a dedicated fine-tuning/calibration pass after the rest of the planned tasks (Tasks 5 and 6) are implemented; do not silently shift timings now.
+
+Items to revisit later:
+
+- Explicit input-latency calibration flow/offset (`latencyOffsetMs` already exists in evaluation, default 0; no UI/shift currently) and review of 40/100 ms rhythm thresholds against measured desktop/headset latency. Revisit with real count-in/click recordings or in-app calibration.
+- pYIN tuning/fragments: pYIN note output is permissive (short fragments/extras on arbitrary material); check note grouping/filtering and pYIN onset timing/latency against real recordings in `data/recordings/`.
+- Tuner calibration: `PITCH_CLARITY_THRESHOLD` is provisional at 0.4 (soft slurred C4 fixture ~0.49); validate live on trumpet/headset for quiet low notes, room noise, vibrato; `ANALYSIS_GAIN = 9.0`, `MIN_RMS = 0.001`, tracker smoothing/stale constants remain tunable.
+- Add more real recordings/test notes (tongued, slurred, missing, random, noise, different registers/dynamics) to `data/recordings/` with README notes as available; use them for both fixture tests and the e2e harness.
+- E2E/environment note: `npm run e2e` uses Playwright Chromium fake-mic flags; this container lacked system `libasound.so.2` (worked with an extracted lib via `LD_LIBRARY_PATH`); on normal machines run `npx playwright install chromium` (+ `npx playwright install-deps chromium` if needed). E2E is optional/manual, not pre-commit/CI.
+
+Current status at handoff: Tasks 1–4 accepted; Pre-Task 5 full pYIN adoption + fixtures + e2e harness accepted after quick user test (calibration backlog above); Task 5 (pitch capture/evaluation refinements on pYIN `notes()`/`track()` and `evaluateTake` seam) is next, then Task 6 (results/PB/history), then the deferred calibration pass.
