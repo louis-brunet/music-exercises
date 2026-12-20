@@ -110,7 +110,7 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 
 ## Task 2 — Metronome, count-in, exercise clock, runner
 
-**Status:** implemented, reviewed (no blockers/majors), awaiting user testing/acceptance.
+**Status:** accepted by user after manual test run; post-acceptance follow-up implemented (see below).
 **Commits (on `main`):**
 
 - `218ccfc` docs: task 2 scope — one-bar count-in and configurable metronome
@@ -141,9 +141,21 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 
 **Tooling note (TS 7 + typescript-eslint):** `typescript-eslint@8` cannot parse TypeScript 7 (no JS API). Side-by-side setup applied: `devDependencies.typescript` → `npm:@typescript/typescript6@^6.0.2` (for ESLint parser), `devDependencies["@typescript/native"]` → `npm:typescript@^7.1.2` (supplies `tsc` 7.1.2 for build/typecheck). `npx tsc --version` → 7.1.2.
 
+**User feedback:** accepted after playing the manual test script — clicks, count-in, highlight, manual/auto finish all worked as intended. One surprise: metronome stopped after the final note although a beat remained in the final measure.
+
+**Post-acceptance adjustment (`26f5742`):**
+
+- Runner now finishes at the end of the final measure: `finishMs = exerciseStartMs + totalBeats(exercise) × beatMs` (16 beats; 12000 ms at 100 BPM, 10000 ms at 120 BPM), `FINISH_TAIL_MS` tail removed.
+- Metronome clicks every beat through the final measure including the trailing rest beat (20 clicks total: 4 count-in + 16 exercise; accents absolute beats 0, 4, 8, 12, 16).
+- Phase stays `playing` through the trailing rest (last note remains highlighted), then `done`.
+- Added `notesEndMs` (end of last note: 11400 ms at 100 BPM, 9500 ms at 120 BPM) and guarded pitch sampling / restart-on-mistake in `App.tsx` so evaluation still stops at the final note, not during the rest.
+- Docs updated: `vertical-slice-tasks.md` (Task 2 scope, test script, product decisions: exercise finish at end of final measure; metronome clicks through final measure) and `initial-poc.md` (lifecycle wording + acceptance checkbox).
+- Quarter-note runner limitation documented for future reference in `vertical-slice-tasks.md` Task 2 ("Known limitation to revisit") and in the review notes below.
+- Verification: `npm test` 29/29 pass, `npm run build` pass, `npm run lint` clean, `npm run format:check` pass, `git diff --check` clean.
+
 **Review:** no blockers or majors. Minor/nit findings (non-blocking):
 
-- `src/runner.ts`: activeIndex/finish assume every event is a one-beat quarter note at its index — exact for current exercise; revisit for varied durations/rests.
+- `src/runner.ts`: activeIndex/finish assume every event is a one-beat quarter note at its index — exact for current exercise; documented in `vertical-slice-tasks.md` Task 2 for future reference; revisit for varied durations/rests.
 - Pre-existing `App.tsx` `start()` lacks re-entrancy guard while awaiting `enableMic()` (double-click during permission prompt).
 - Pre-existing `App.tsx` `finish()`: if `saveResult()` rejects, UI can get stuck because `setPhase('done')` is not reached.
 - Nit: `load` logic duplicated inline in mount effect; disabled metronome still creates silent gain nodes; `PitchFrame.time` mixes clocks (unused); one runner test repeats an assertion.
