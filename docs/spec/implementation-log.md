@@ -110,8 +110,43 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 
 ## Task 2 — Metronome, count-in, exercise clock, runner
 
-**Status:** in progress on `main` (no branch, per working agreement).
+**Status:** implemented, reviewed (no blockers/majors), awaiting user testing/acceptance.
+**Commits (on `main`):**
+
+- `218ccfc` docs: task 2 scope — one-bar count-in and configurable metronome
+- `caf3e23` chore: add strict eslint, prettier, and pre-commit hook (tooling)
+- `615c6f6` task 2: add audio clock runner, metronome, and count-in
+- `948d03e` chore: format codebase and fix strict lint baseline (22 files; behavior-neutral, 0 disables)
+- `docs` record commit (this log update)
+
+**Files changed:**
+
+- New: `src/runner.ts`, `src/runner.test.ts`, `src/metronome.ts`, `src/metronome.test.ts`
+- Modified: `src/App.tsx`, `src/notation.tsx`, `src/domain.ts`, `src/domain.test.ts`, `src/style.css`
+- Tooling (separate commits): `.prettierrc.json`, `.prettierignore`, `.editorconfig`, `eslint.config.js`, `.lintstagedrc.json`, `.husky/pre-commit`, `package.json`, `package-lock.json`, `.gitignore`
+- Cleanup (separate commit): Prettier formatting across repo plus strict-lint fixes in `src/*`, `index.html`, `tsconfig*.json`, `vite.config.ts`, docs.
+
 **Scope change requested by user:** one-bar (4-beat) count-in instead of two bars; metronome clicks configurable on/off (default on), changeable before and during a run. Reflected in `docs/spec/initial-poc.md` and `docs/spec/vertical-slice-tasks.md`.
+
+**Verification:**
+
+- `npm test`: 4 files, 28 tests pass (domain, audio, runner, metronome).
+- `npm run build`: pass (only VexFlow >500 kB chunk warning).
+- `npm run lint`: 0 errors, 0 warnings (strictTypeChecked + stylisticTypeChecked, no rule weakening).
+- `npm run format:check`: pass.
+- `git diff --check`: clean.
+- Pre-commit hook (husky + lint-staged) verified on `caf3e23` and `948d03e`.
+- Browser (`browse`, real Chrome): Metronome checkbox present, default checked, toggles; 2-bar copy gone; 1-bar count-in copy present; 15 notes render; layout fits controls; console clean. Live Start/click run not triggered in the subagent because microphone permission is `prompt` in Chrome — needs user manual check.
+- Graphify graph updated (`graphify update .`).
+
+**Tooling note (TS 7 + typescript-eslint):** `typescript-eslint@8` cannot parse TypeScript 7 (no JS API). Side-by-side setup applied: `devDependencies.typescript` → `npm:@typescript/typescript6@^6.0.2` (for ESLint parser), `devDependencies["@typescript/native"]` → `npm:typescript@^7.1.2` (supplies `tsc` 7.1.2 for build/typecheck). `npx tsc --version` → 7.1.2.
+
+**Review:** no blockers or majors. Minor/nit findings (non-blocking):
+
+- `src/runner.ts`: activeIndex/finish assume every event is a one-beat quarter note at its index — exact for current exercise; revisit for varied durations/rests.
+- Pre-existing `App.tsx` `start()` lacks re-entrancy guard while awaiting `enableMic()` (double-click during permission prompt).
+- Pre-existing `App.tsx` `finish()`: if `saveResult()` rejects, UI can get stuck because `setPhase('done')` is not reached.
+- Nit: `load` logic duplicated inline in mount effect; disabled metronome still creates silent gain nodes; `PitchFrame.time` mixes clocks (unused); one runner test repeats an assertion.
 
 ### Plan
 
