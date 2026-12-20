@@ -1,3 +1,4 @@
+import { MAX_PITCH_FREQUENCY_HZ, MIN_PITCH_FREQUENCY_HZ, PITCH_CLARITY_THRESHOLD } from './audio';
 import { concertToWrittenMidi, midiToSpelling, spellingLabel } from './domain';
 import type { NotationMode } from './domain';
 
@@ -42,13 +43,10 @@ export type TunerDisplay =
       indicator: TunerIndicator;
     };
 
-const CLARITY_THRESHOLD = 0.8;
-const MIN_FREQUENCY_HZ = 60;
-const MAX_FREQUENCY_HZ = 2000;
 const SMOOTHING_WINDOW = 5;
 const WINDOW_MAX_AGE_MS = 250;
-const STALE_TIMEOUT_MS = 300;
-const OCTAVE_JUMP_TOLERANCE_SEMITONES = 2;
+const STALE_TIMEOUT_MS = 600;
+const OCTAVE_JUMP_TOLERANCE_SEMITONES = 0.75;
 const OCTAVE_JUMP_CONFIRM_FRAMES = 3;
 const IN_TUNE_CENTS = 5;
 
@@ -89,6 +87,9 @@ export class TunerTracker {
   update(detection: TunerDetection | null, timeMs?: number): TunerReading {
     const now = detection?.time ?? timeMs ?? this.lastNow;
     this.lastNow = now;
+    if (this.lastConfidentTime !== null && now - this.lastConfidentTime > STALE_TIMEOUT_MS) {
+      this.clear();
+    }
 
     if (!this.isConfident(detection)) return this.readAt(now);
 
@@ -104,8 +105,13 @@ export class TunerTracker {
         this.octaveRun = 1;
       }
       // Ignore brief octave-related glitches; a sustained octave change is accepted after 3 frames.
-      if (this.octaveRun < OCTAVE_JUMP_CONFIRM_FRAMES) return this.readAt(now);
+      if (this.octaveRun < OCTAVE_JUMP_CONFIRM_FRAMES) {
+        this.lastConfidentTime = now;
+        return this.readAt(now);
+      }
       this.samples = [];
+      this.octaveCandidateMidi = null;
+      this.octaveRun = 0;
     } else {
       this.octaveCandidateMidi = null;
       this.octaveRun = 0;
@@ -137,10 +143,10 @@ export class TunerTracker {
     return (
       detection !== null &&
       Number.isFinite(detection.frequency) &&
-      detection.frequency >= MIN_FREQUENCY_HZ &&
-      detection.frequency <= MAX_FREQUENCY_HZ &&
+      detection.frequency >= MIN_PITCH_FREQUENCY_HZ &&
+      detection.frequency <= MAX_PITCH_FREQUENCY_HZ &&
       Number.isFinite(detection.midi) &&
-      detection.clarity >= CLARITY_THRESHOLD
+      detection.clarity >= PITCH_CLARITY_THRESHOLD
     );
   }
 

@@ -11,7 +11,6 @@ import {
   spellingToMidi,
   spellingToVexKey,
   totalBeats,
-  writtenToConcertMidi,
 } from './domain';
 
 const WRITTEN_LETTERS = [
@@ -160,14 +159,10 @@ describe('midiToSpelling', () => {
     expect(spellingLabel(midiToSpelling(58))).toBe('B♭3');
   });
 
-  it('transposes concert and written pitch by a major second', () => {
+  it('transposes concert pitch to written pitch by a major second', () => {
     expect(WRITTEN_TRANSPOSITION_SEMITONES).toBe(2);
     expect(concertToWrittenMidi(58)).toBe(60);
-    expect(writtenToConcertMidi(60)).toBe(58);
     expect(spellingLabel(midiToSpelling(concertToWrittenMidi(58)))).toBe('C4');
     expect(spellingLabel(midiToSpelling(58))).toBe('B♭3');
-    for (let midi = 48; midi <= 84; midi++) {
-      expect(concertToWrittenMidi(writtenToConcertMidi(midi))).toBe(midi);
-    }
   });
 });

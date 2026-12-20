@@ -1,5 +1,11 @@
 import { midiToSpelling, spellingLabel } from './domain';
 
+export const PITCH_CLARITY_THRESHOLD = 0.7;
+export const MIN_PITCH_FREQUENCY_HZ = 130;
+export const MAX_PITCH_FREQUENCY_HZ = 1100;
+const MIN_RMS = 0.003;
+const YIN_CMND_THRESHOLD = 0.3;
+
 export interface PitchFrame {
   frequency: number;
   midi: number;
@@ -24,13 +30,13 @@ export function detectPitch(
   sampleRate: number,
 ): { frequency: number; clarity: number } | null {
   const size = buf.length,
-    minTau = Math.floor(sampleRate / 1100),
-    maxTau = Math.min(Math.floor(sampleRate / 130), Math.floor(size / 2));
+    minTau = Math.floor(sampleRate / MAX_PITCH_FREQUENCY_HZ),
+    maxTau = Math.min(Math.floor(sampleRate / MIN_PITCH_FREQUENCY_HZ), Math.floor(size / 2));
   if (maxTau <= minTau) return null;
   let rms = 0;
   for (let i = 0; i < size; i++) rms += buf[i] * buf[i];
   rms = Math.sqrt(rms / size);
-  if (rms < 0.008) return null;
+  if (rms < MIN_RMS) return null;
   const diff = new Float32Array(maxTau + 1);
   for (let tau = 1; tau <= maxTau; tau++) {
     let sum = 0;
@@ -48,11 +54,11 @@ export function detectPitch(
     cmnd[tau] = running ? (diff[tau] * tau) / running : 1;
   }
   let tau = minTau;
-  while (tau < maxTau && cmnd[tau] > 0.16) tau++;
-  if (tau === maxTau) return null;
+  while (tau <= maxTau && cmnd[tau] > YIN_CMND_THRESHOLD) tau++;
+  if (tau > maxTau) return null;
   while (tau + 1 <= maxTau && cmnd[tau + 1] < cmnd[tau]) tau++;
   const clarity = 1 - cmnd[tau];
-  if (clarity < 0.72) return null;
+  if (clarity < PITCH_CLARITY_THRESHOLD) return null;
   const a = cmnd[tau - 1] ?? cmnd[tau],
     b = cmnd[tau],
     c = cmnd[tau + 1] ?? b;

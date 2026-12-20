@@ -1,10 +1,13 @@
 export type MicState = 'off' | 'requesting' | 'on' | 'denied' | 'unavailable' | 'error';
 export type MicFailureState = Exclude<MicState, 'off' | 'requesting' | 'on'>;
 
+const ANALYSIS_GAIN = 3;
+
 interface AudioResources {
   ctx: AudioContext;
   stream: MediaStream;
   source: MediaStreamAudioSourceNode;
+  gain: GainNode;
   analyser: AnalyserNode;
   recorder: MediaRecorder | null;
   chunks: Blob[];
@@ -104,20 +107,18 @@ export class AudioEngine {
   async stopRecording(): Promise<Blob | null> {
     const resources = this.resources;
     const recorder = resources?.recorder;
-    if (!resources || !recorder) return null;
+    if (!resources || !recorder || recorder.state === 'inactive') return null;
     const chunks = resources.chunks;
-    if (recorder.state === 'recording') {
-      await new Promise<void>((resolve) => {
-        recorder.addEventListener(
-          'stop',
-          () => {
-            resolve();
-          },
-          { once: true },
-        );
-        recorder.stop();
-      });
-    }
+    await new Promise<void>((resolve) => {
+      recorder.addEventListener(
+        'stop',
+        () => {
+          resolve();
+        },
+        { once: true },
+      );
+      recorder.stop();
+    });
     return new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
   }
 
@@ -139,6 +140,7 @@ export class AudioEngine {
     }
     try {
       resources.source.disconnect();
+      resources.gain.disconnect();
     } catch {
       // Ignore already-disconnected nodes.
     }
@@ -160,16 +162,20 @@ export class AudioEngine {
     let stream: MediaStream | null = null;
     let ctx: AudioContext | null = null;
     try {
+      // Fixed pre-analysis gain is deterministic for later onset/pitch work; browser AGC varies over time.
       stream = await mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       ctx = new AudioContext();
       await ctx.resume();
       const source = ctx.createMediaStreamSource(stream);
+      const gain = ctx.createGain();
+      gain.gain.value = ANALYSIS_GAIN;
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 2048;
+      analyser.fftSize = 4096;
       analyser.smoothingTimeConstant = 0;
-      source.connect(analyser);
+      source.connect(gain);
+      gain.connect(analyser);
       if (this.disposed) {
         await this.cleanup(stream, ctx);
         this.micState = 'off';
@@ -180,6 +186,7 @@ export class AudioEngine {
         ctx,
         stream,
         source,
+        gain,
         analyser,
         recorder: null,
         chunks: [],

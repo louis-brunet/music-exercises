@@ -10,7 +10,7 @@ import type { RunnerPhase, RunnerPlan } from './runner';
 import { getBest, getResults, saveResult } from './storage';
 import type { Result } from './storage';
 import { TunerTracker, UNRELIABLE_READING, tunerDisplay } from './tuner';
-import type { TunerReading } from './tuner';
+import type { TunerDisplay, TunerReading } from './tuner';
 
 const RUN_LEAD_SEC = 0.06;
 const events = C_MAJOR_SCALE.events;
@@ -35,6 +35,22 @@ const micHelpText = (mic: MicState, message: string) => {
     return message || 'The microphone could not be started. Check your audio device and try again.';
   }
   return '';
+};
+
+const tunerCaption = (display: TunerDisplay, mic: MicState) => {
+  if (display.status === 'reliable') {
+    return display.indicator === 'in-tune'
+      ? '● IN TUNE'
+      : display.indicator === 'sharp'
+        ? '▲ SHARP'
+        : '▼ FLAT';
+  }
+  if (mic === 'on') return 'WAITING FOR SIGNAL';
+  if (mic === 'denied') return 'MIC DENIED';
+  if (mic === 'unavailable') return 'MIC UNAVAILABLE';
+  if (mic === 'error') return 'MIC ERROR';
+  if (mic === 'requesting') return 'REQUESTING MIC…';
+  return 'MIC OFF';
 };
 
 const status = (v: number, green: number, orange: number) =>
@@ -378,6 +394,7 @@ export default function App() {
 
   const display = tunerDisplay(tuner, written ? 'written' : 'concert');
   const micHelp = micHelpText(mic, micMessage);
+  const caption = tunerCaption(display, mic);
 
   return (
     <main className="app-shell">
@@ -546,8 +563,13 @@ export default function App() {
                 onClick={() => {
                   void start();
                 }}
+                disabled={mic === 'requesting'}
               >
-                ▶ &nbsp; {phase === 'done' ? 'PRACTISE AGAIN' : 'START EXERCISE'}
+                {mic === 'requesting' ? (
+                  'REQUESTING MIC…'
+                ) : (
+                  <>▶ &nbsp; {phase === 'done' ? 'PRACTISE AGAIN' : 'START EXERCISE'}</>
+                )}
               </button>
             ) : (
               <button className="primary-btn active-btn" onClick={stop}>
@@ -585,13 +607,7 @@ export default function App() {
             <div
               className={`tuner-indicator ${display.status === 'reliable' ? display.indicator : 'unreliable'}`}
             >
-              {display.status === 'reliable'
-                ? display.indicator === 'in-tune'
-                  ? '● IN TUNE'
-                  : display.indicator === 'sharp'
-                    ? '▲ SHARP'
-                    : '▼ FLAT'
-                : 'LISTENING…'}
+              {caption}
             </div>
             <div className={`needle-wrap ${display.status}`}>
               <div className="needle-track">

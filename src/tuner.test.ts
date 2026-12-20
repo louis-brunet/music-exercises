@@ -31,9 +31,15 @@ const reading = (midi: number, cents: number, frequencyHz = 440): ReliableTunerR
 });
 
 describe('TunerTracker confidence gate', () => {
+  it('accepts samples at the detector clarity threshold', () => {
+    const tracker = new TunerTracker();
+    const result = reliable(tracker.update(detection(69, 0, 0.7), 0));
+    expect(result.midi).toBeCloseTo(69, 6);
+  });
+
   it('rejects low-clarity samples and unreasonable frequencies', () => {
     const tracker = new TunerTracker();
-    expect(tracker.update(detection(69, 0, 0.79), 0).status).toBe('unreliable');
+    expect(tracker.update(detection(69, 0, 0.69), 0).status).toBe('unreliable');
     expect(
       tracker.update({ frequency: Number.NaN, midi: 69, clarity: 0.95, time: 50 }, 50).status,
     ).toBe('unreliable');
@@ -52,7 +58,40 @@ describe('TunerTracker confidence gate', () => {
     const lowClarity = tracker.update(detection(81, 50, 0.5), 50);
     expect(lowClarity.status).toBe('reliable');
     expect(reliable(lowClarity).midi).toBeCloseTo(69, 6);
-    expect(tracker.update(null, 301).status).toBe('unreliable');
+    expect(tracker.update(null, 600).status).toBe('reliable');
+    expect(tracker.update(null, 601).status).toBe('unreliable');
+  });
+
+  it('holds a sustained low note through intermittent failed frames', () => {
+    const tracker = new TunerTracker();
+    for (let i = 0; i < 40; i++) {
+      const time = i * 50;
+      const update =
+        i % 6 === 4
+          ? tracker.update(null, time)
+          : i % 6 === 5
+            ? tracker.update(detection(50, time, 0.4), time)
+            : tracker.update(detection(50, time), time);
+      expect(update.status).toBe('reliable');
+      expect(reliable(update).midi).toBeCloseTo(50, 6);
+    }
+  });
+
+  it('refreshes confidence time on suppressed octave frames', () => {
+    const tracker = new TunerTracker();
+    feed(tracker, [69], [0]);
+    const glitch = reliable(tracker.update(detection(81, 500), 500));
+    expect(glitch.midi).toBeCloseTo(69, 6);
+    const held = reliable(tracker.update(null, 1099));
+    expect(held.midi).toBeCloseTo(69, 6);
+    expect(tracker.update(null, 1101).status).toBe('unreliable');
+  });
+
+  it('starts fresh after a stale gap instead of resurrecting the old note', () => {
+    const tracker = new TunerTracker();
+    tracker.update(detection(69, 0), 0);
+    const fresh = reliable(tracker.update(detection(81, 700), 700));
+    expect(fresh.midi).toBeCloseTo(81, 6);
   });
 });
 
@@ -86,6 +125,13 @@ describe('TunerTracker octave-jump suppression', () => {
       expect(current.cents).toBe(0);
     }
   });
+
+  it('does not treat a major-seventh leap as an octave glitch', () => {
+    const tracker = new TunerTracker();
+    feed(tracker, [60], [0]);
+    const next = reliable(tracker.update(detection(71, 50), 50));
+    expect(next.midi).toBeCloseTo(71, 6);
+  });
 });
 
 describe('TunerTracker note changes and staleness', () => {
@@ -111,8 +157,8 @@ describe('TunerTracker note changes and staleness', () => {
     const tracker = new TunerTracker();
     const first = reliable(tracker.update(detection(69, 1000), 1000));
     expect(first.midi).toBeCloseTo(69, 6);
-    expect(tracker.update(null, 1300).status).toBe('reliable');
-    expect(tracker.update(null, 1301).status).toBe('unreliable');
+    expect(tracker.update(null, 1600).status).toBe('reliable');
+    expect(tracker.update(null, 1601).status).toBe('unreliable');
     expect(tracker.update(null, 2000)).toBe(UNRELIABLE_READING);
 
     tracker.update(detection(69, 3000), 3000);

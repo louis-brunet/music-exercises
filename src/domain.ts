@@ -59,7 +59,6 @@ export const midiToSpelling = (midi: number): Spelling => {
 // B♭ trumpet: written pitch is a major second above sounding (concert) pitch.
 export const WRITTEN_TRANSPOSITION_SEMITONES = 2;
 export const concertToWrittenMidi = (midi: number) => midi + WRITTEN_TRANSPOSITION_SEMITONES;
-export const writtenToConcertMidi = (midi: number) => midi - WRITTEN_TRANSPOSITION_SEMITONES;
 
 export const displaySpelling = (event: NoteEvent, mode: NotationMode) => event[mode];
 

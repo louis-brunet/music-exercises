@@ -336,6 +336,12 @@ body {
 .mic-btn:hover {
   background: #dfb879;
 }
+.primary-btn:disabled,
+.primary-btn:disabled:hover {
+  background: #c59b5e;
+  opacity: 0.6;
+  cursor: default;
+}
 .active-btn {
   background: #a95c50;
   color: #fff;
@@ -437,11 +443,11 @@ body {
   position: relative;
   background: linear-gradient(
     90deg,
-    transparent 0 39%,
-    #294c40 47%,
+    transparent 0 45%,
+    #294c40 45.5%,
     #34745b 50%,
-    #294c40 53%,
-    transparent 61%
+    #294c40 54.5%,
+    transparent 55%
   );
   border-bottom: 1px solid #43524f;
 }
