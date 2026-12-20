@@ -5,3 +5,7 @@ graphify-out
 .husky/_
 coverage
 .opencode/
+test-results
+playwright-report
+blob-report
+e2e/.generated

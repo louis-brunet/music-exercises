@@ -2,11 +2,11 @@
 
 A local-first trumpet practice app. The current slice contains:
 
-- B-flat trumpet C-major one-octave scale (15 quarter-note events, up and down).
+- B-flat trumpet C-major one-octave scale (15 quarter-note events, up and down), four complete 4/4 measures with a final quarter rest.
 - Written/concert score toggle. Exercise events remain stored as concert-pitch MIDI; the display transposes written notation up a major second.
-- 50–180 BPM tempo slider, two-bar count-in, manual finish and automatic completion.
-- Microphone tuner using a YIN-style autocorrelation pitch estimator and A4=440 Hz.
-- Per-note pitch and onset evaluation with the agreed green/amber/red thresholds.
+- 50–180 BPM tempo slider, one-bar (4-beat) count-in with configurable metronome, manual finish and automatic completion at the end of the final measure.
+- Live microphone tuner using `@audio/pitch-pyin` single-frame pYIN with confidence gating, smoothing and octave-jump suppression; A4 = 440 Hz.
+- Offline exercise analysis: raw mono PCM captured via AudioWorklet during the take, pYIN note detection in a Web Worker after finish, and custom assignment/evaluation with the agreed green/amber/red thresholds, missing/extra note handling, and an explicit latency-offset option (default 0).
 - IndexedDB storage for session results, personal bests and recorded audio blobs.
 
 ## Run locally
@@ -29,15 +29,35 @@ npm run preview
 
 The `dist/` output is static and can be deployed to any static host. No account or backend is required. Exercise results and recordings remain in this browser's IndexedDB unless the user clears site data.
 
+## Tests
+
+```bash
+npm test          # Vitest: pure logic + real recording fixtures (data/recordings/)
+npm run lint
+npm run format:check
+```
+
+End-to-end browser tests are optional and run headless Chromium with a fake microphone:
+
+```bash
+npx playwright install chromium   # one-time browser download (~200 MB)
+npx playwright install-deps chromium  # if system libraries are missing
+npm run e2e
+```
+
+`npm run e2e` builds and serves the production preview, generates silence-aligned WAV derivatives from the committed fixtures into ignored `e2e/.generated/`, and exercises the live tuner, manual finish/results persistence, missing-notes flow and slurred scale flow with real recording audio. E2E is not run on pre-commit.
+
+See `data/recordings/README.md` for what each recording fixture contains.
+
 ## Important POC limitations
 
-- The pitch estimator currently runs on the main thread at a throttled analysis rate. An AudioWorklet implementation is the next latency/performance hardening step.
-- Onset timing is estimated from the first detected pitch in each beat window. It is not yet a full polyphonic/transient-aware onset detector.
-- The notation renderer lays out the 15-event exercise on a horizontally moving stave; formal barline grouping and engraved spacing need refinement.
-- Pitch accuracy is most reliable with a clean, close microphone signal and a stable tone. Trumpet room acoustics, vibrato and strong upper harmonics require calibration against real recordings.
-- Restart-on-mistake is shown as an experimental setting; its full automatic reset workflow is not complete in this POC.
-- The result panel displays the note-by-note pitch and rhythm status; more detailed score annotations and playback review are planned for the next iteration.
+- Input latency is not yet calibrated: onset deviations are reported truthfully against the count-in clock (no hidden shift), so 40 ms rhythm thresholds can be tight on some hardware. An explicit latency-offset option exists but has no calibration UI yet.
+- Exercise analysis is offline after Finish; there is no live note feedback or restart-on-mistake mode in this version. Score progression is tempo-driven.
+- `@audio/pitch-pyin` is a young dependency pinned exactly to `2.1.0`; its detection constants and output on arbitrary/legato material may need tuning. Tuner pYIN clarity gate (0.4) is provisional.
+- pYIN output is intentionally permissive: arbitrary notes can produce short fragments/extras, and soft/quiet/slurred notes depend on microphone and room calibration. Dedicated pitch-evaluation refinements are planned.
+- The result panel shows note-by-note pitch and rhythm status, missing/extra summaries and basic KPIs; annotated-score and playback review features are planned.
+- Desktop only for now.
 
 ## Stack
 
-React, TypeScript, Vite, VexFlow 5, Web Audio API, MediaRecorder and `idb` (IndexedDB wrapper).
+React, TypeScript, Vite, VexFlow 5, Web Audio API (AudioWorklet, Worker, MediaRecorder), `idb` (IndexedDB wrapper), `@audio/pitch-pyin`, Vitest and Playwright.

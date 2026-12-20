@@ -4,3 +4,7 @@ dist/
 graphify-out/
 .husky/_
 *:Zone.Identifier
+test-results/
+playwright-report/
+blob-report/
+e2e/.generated/
