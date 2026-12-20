@@ -6,7 +6,7 @@ Durable state for the vertical-slice work. Updated by the orchestrator after eac
 
 - Solo developer, one task at a time. Work directly on `main`; no task branches for future tasks (Task 1's `task/1-score-domain` was merged and deleted).
 - POC does not mean minified style. New code is formatted for readability; files touched get boy-scout formatting/architecture cleanup where it stays within scope.
-- Tests for pure logic; microphone and real-time audio verified with manual scripts (plus `browse` for UI checks).
+- Tests for pure logic; microphone and real-time audio verified with manual scripts (plus browser checks). For browser checks, subagents should use the `browse` MCP tools (via Code Mode when available; load the `browse:browse` skill first), falling back to the `browse` CLI only if the MCP is not exposed. The localhost microphone permission may be enabled by the agent when a live audio check is needed, or the agent should stop and ask the user to grant it.
 - No new dependencies; no simulated audio in product code.
 
 ## Baseline (main @ d475d54)
@@ -192,3 +192,82 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 - 1-bar count-in and metronome on/off are user decisions recorded in the task doc.
 - `AudioContext` is still created by mic enable (POC). If microphone is denied, Start remains blocked until Task 3; noted as known limitation.
 - Boy-scout: `App.tsx` will be reformatted for readability, no behavior change outside Task 2.
+
+## Task 3 — Live tuner
+
+**Status:** implemented and re-reviewed (no blockers/majors), awaiting user testing/acceptance.
+**Commits (on `main`):**
+
+- `e99dd51` task 3: add audio engine and live tuner
+- `44caa3d` task 3: keep tuner live during count-in and trailing rest
+- docs commit recording this log update
+
+**Files changed:**
+
+- New: `src/audioEngine.ts`, `src/audioEngine.test.ts`, `src/tuner.ts`, `src/tuner.test.ts`
+- Modified: `src/App.tsx`, `src/audio.ts`, `src/audio.test.ts`, `src/domain.ts`, `src/domain.test.ts`, `src/style.css`
+
+**Verification:**
+
+- `npm test`: 6 files, 50 tests pass (domain 14, audio 8, runner, metronome, audioEngine 3, tuner 15).
+- `npm run build`: pass (only VexFlow >500 kB chunk warning).
+- `npm run lint`: 0 errors/warnings.
+- `git diff --check`: clean.
+- `graphify update .` run after code changes.
+- Browser (`browse` CLI by implementer, Chrome): tuner panel renders; off state; requesting state (`REQUESTING…`, disabled button); unreliable `—` note/cents, `— Hz`, `LISTENING…`, hidden needle; footer `A4 = 440 Hz`; Written/Concert toggle updates score and tuner view; console clean. Live `LIVE` audio readout, denied/unavailable recovery UI, and full Start/finish take not browser-verified (mic permission stayed `prompt`); covered by unit tests/classification logic and manual test script.
+
+**Decisions:**
+
+- Engine: `AudioEngine` owns mic state, duplicate in-flight request reuse, `AudioContext`/analyser, partial-failure cleanup, recording, idempotent `dispose()`. `classifyMicError`: `NotAllowedError`/`SecurityError` → denied; `NotFoundError`/`OverconstrainedError`/`DevicesNotFoundError` → unavailable; else error.
+- Permission states `off | requesting | on | denied | unavailable | error`; separate mic message state from exercise/restart error; denied gets browser site-settings instructions + retry button; unavailable gets connect-a-device message.
+- Tuner tracker: clarity gate 0.8, frequency bounds 60–2000 Hz, 5-sample / 250 ms median window, 300 ms stale timeout, octave-related jumps (±10–14 semitones) suppressed until 3 confirmed frames; stale/absent signal → unreliable `—` (needle hidden, muted styling, distinct from out-of-tune).
+- Display: `tunerDisplay` transposes note spelling only in written mode using `midiToSpelling` + `concertToWrittenMidi`; frequency (Hz) and cents stay concert/measured; indicator ±5 cents (`in-tune`/`sharp`/`flat`). Results `midiLabel` unified to flat-friendly domain helper.
+- A4 = 440 Hz fixed v1 reference, `hzToPitch(hz, a4Hz = 440)` parameterized.
+- Tuner stays live during count-in, note play, trailing rest, and between/after takes; evaluation sampling/restart checks remain restricted to the note window (`playing` && `elapsedMs < notesEndMs`).
+
+**Review:** first review found one major: tuner frozen during count-in and trailing rest (idle loop disabled, run loop returned early/guarded tracker update). Fixed in `44caa3d` (extracted `analyse(now)` in run loop, tracker updates in all phases; evaluation restricted to note window) and re-review approved with no blockers/majors. Remaining minor/nit findings (non-blocking):
+
+- `audioEngine.test.ts` only covers `classifyMicError`; duplicate-request guard, partial cleanup, dispose race, recording lifecycle are inspection/manual-tested only.
+- `stopRecording()` returns empty Blob if MediaRecorder is already inactive, and skips stopped recorder on `paused` state (low-probability edge).
+- Start button lacks requesting visual feedback (mic retry button is disabled while requesting; double-click guarded by `startPendingRef`).
+- Unreliable/off/denied states all show `LISTENING…` wording with muted `IN TUNE` label.
+- Needle green zone (~±3.3¢) does not match ±5¢ in-tune indicator threshold.
+- Octave-jump tolerance also catches 10th/11th-semitone jumps (delayed ~45 ms, conservative).
+- `writtenToConcertMidi` is only used by tests (symmetric domain helper).
+- Pre-existing duplicated load logic in mount effect; pre-existing tuner freeze between phase `done` and `finish()` completing `saveResult()`.
+
+### Plan
+
+**Files**
+
+- Create `src/audioEngine.ts` — audio engine owning microphone permission states, `getUserMedia`, `AudioContext`/analyser creation, cleanup/dispose, and the existing take recording (start/stop Blob) so Task 2 runner and evaluation keep working on the same context.
+- Create `src/tuner.ts` — pure tuner logic: confidence gate, smoothing window with median, octave-jump suppression (median + sustained change), stale/unreliable timeout, display derivation for written/concert.
+- Create `src/tuner.test.ts` — tests for smoothing, confidence gate, octave-jump suppression, unreliable timeout, written/concert transposition and spelling.
+- Modify `src/audio.ts` — parameterize A4 reference (`hzToPitch(hz, a4Hz = 440)`), flat-friendly naming, keep existing tests passing.
+- Modify `src/domain.ts` / `src/domain.test.ts` — add `midiToSpelling(midi)` (trumpet flat convention) and written/concert MIDI transposition helper if not already present; reuse `spellingLabel`.
+- Modify `src/App.tsx` — use `AudioEngine` for mic/permission/recording; tuner display from tuner tracker; explicit unreliable "—" state distinct from out-of-tune; note/octave, frequency, cents, sharp/flat indicator, needle; mic status + denial/unavailable explanation + retry path; separate mic error channel from exercise error.
+- Modify `src/style.css` — tuner reliability/indicator/mic-help styles (desktop only).
+- Possibly update `src/audio.test.ts` for A4 parameter and spelling.
+
+**Design**
+
+- Permission states: `off | requesting | on | denied | unavailable | error`; denied (`NotAllowedError`/`SecurityError`) gets an explanation + recovery instructions (browser site settings) and retry button; unavailable (`NotFoundError`) explains no mic found; engine guards against duplicate in-flight requests and cleans up partial resources; unmount disposes tracks/context.
+- Tuner accuracy: `detectPitch` stays YIN with clarity/RMS gates; tuner tracker requires clarity above threshold, smooths over recent confident samples (~5-frame median / ~250 ms), rejects brief octave glitches, and goes to unreliable ("—") when no confident sample within ~300 ms. Vibrato remains readable; unreliable is visually distinct from out-of-tune (no centered needle, muted styling, "—").
+- Display: measured frequency always concert Hz; cents from one measurement; written mode shows concert MIDI + 2 semitones with flat-friendly spelling (concert B♭3 → written C4), same cents and frequency; footer keeps A4 = 440 Hz.
+- Tuner stays live whenever mic is on, including between/after takes; during a take the existing running loop feeds the same tracker (evaluation sampling/onsets/clock left untouched).
+- Mic errors live in their own state/message, not the exercise/restart error string.
+- Written/concert toggle remains disabled during count-in/playing as today.
+
+**Tests**
+
+- A4 parameter: 440/442 reference, cents unchanged by display mode; spelling all 12 pitch classes in flat convention; written = concert + 2 semitones.
+- Tracker: low-clarity sample rejected; median smoothing reduces jitter; single/double octave glitch does not change displayed note; sustained new note switches; stale -> unreliable; reliable out-of-tune remains reliable.
+- Existing audio/domain/runner/metronome tests stay green.
+
+**Risks / decisions**
+
+- Real microphone/pitch behaviour is manual (test script), synthetic signals in tests only.
+- Keep Task 2 metronome/runner untouched on the shared AudioContext; engine rework must preserve `start`/`finish`/recording behavior.
+- A4 = 440 Hz is the fixed reference for v1 (`hzToPitch` accepts an optional override for tests/future config).
+- IN TUNE indicator uses ±5 cents; exercise scoring thresholds (15/35) are separate and untouched.
+- No new deps; no Task 4+ onset/evaluation changes; formatting handled by pre-commit hook per AGENTS.md.
