@@ -1,0 +1,97 @@
+# BrassLab — Implementation Log
+
+Durable state for the vertical-slice work. Updated by the orchestrator after each phase.
+
+## Baseline (main @ d475d54)
+
+- `npm test`: 6/6 pass (`src/audio.test.ts`).
+- `npm run build`: fails on two pre-existing errors:
+  - `src/App.tsx:29` — `useRef<Blob | undefined>()` missing initial value.
+  - `src/main.tsx:1` — `./style.css` side-effect import lacks Vite client types (`src/vite-env.d.ts` missing).
+
+## Task 1 — Correct static score + shared exercise model
+
+**Status:** complete, awaiting user testing/acceptance. Not merged.
+**Branch:** `task/1-score-domain` (from `d475d54`).
+**Commits:**
+- `220ae0e` task 1: fix pre-existing build errors (`src/App.tsx`, `src/vite-env.d.ts`)
+- `970e483` task 1: add exercise domain model (`src/domain.ts`, `src/domain.test.ts`)
+- `e31b036` task 1: render 4/4 score from exercise events (`src/notation.tsx`, `src/App.tsx`, `src/style.css`)
+- `e6f9f59` task 1: add implementation log
+- `5bf50c1` task 1: clear debug active-note override when exercise starts (`src/App.tsx`)
+
+Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the branch from the graphify tooling during the session; not Task 1 work, left in place. `main` is still `d475d54`.
+
+**Files changed:** new `src/domain.ts`, `src/domain.test.ts`, `src/notation.tsx`, `src/vite-env.d.ts`; modified `src/App.tsx`, `src/style.css`; new `docs/spec/implementation-log.md`.
+
+**Verification (on `5bf50c1`):**
+- `npm test`: 2 files, 14 tests pass (8 new domain tests + 6 existing audio tests).
+- `npm run build`: passes, 0 TS errors (only Vite's >500 kB chunk warning, pre-existing due to VexFlow bundle).
+- `git diff --check`: clean.
+- Implementer + orchestrator checked in browser via `browse` (real Chrome): written mode has treble clef, 4/4, 4 measures with barlines, 15 notes + final quarter rest; concert mode shows B♭ major (2 flats), header switches; toggle keeps active/played counts; debug slider at index 7 gives 7 played, 1 current, 7 upcoming, current note inside viewport with real `scrollLeft`; concert→written toggle keeps state. Console clean.
+
+**Review:** fresh reviewer found one major: debug slider override not cleared on `start()` — fixed in `5bf50c1` and re-reviewed/approved. Remaining minor findings (non-blocking, deferred): renderer re-derives beat/rest math instead of `totalBeats`; `NoteEvent.duration` typed `'q'`-only; App still hardcodes `15`/`14` and `i * beatMs` (Task 2 rewrites timing); timing test covers only 100 BPM 4/4; `.vf-note--upcoming{opacity:1}` is a no-op class hook; `marks`/`STATUS` loosely typed as `string`.
+
+**Decisions taken:**
+- Both written (C major) and concert (B♭ major) spellings stored explicitly per event; `concertMidi` canonical, written spelling validated as +2 semitones in tests.
+- Final quarter rest fills the 16th beat (four complete 4/4 measures).
+- CSS class hooks `.vf-note--played/--current/--upcoming` plus inline VexFlow styles; status marks from a finished take remain for non-current notes.
+- Scroll uses real formatted note x (`getAbsoluteX`) scaled by SVG width; no fixed px-per-note guess.
+- Staff ink is light gray on the dark theme so clef/key/time/rest are visible; `.score-viewport svg text` font override repaired to `inherit` so VexFlow music font renders (fixes tofu glyphs).
+- `start()` clears the debug override so live highlight takes over.
+- Scratch files only in `/tmp/opencode`; no new dependencies; no Task 2+ behavior changed.
+
+**User feedback:** pending.
+
+**Open questions:**
+- None blocking. Minor items above can be cleaned up if desired; `15`/`14` timing constants are expected to be replaced in Task 2.
+
+### Plan
+
+**Files**
+
+- Create `src/domain.ts` — exercise model and pure helpers.
+- Create `src/domain.test.ts` — Vitest coverage.
+- Create `src/notation.tsx` — VexFlow 5 renderer component.
+- Create `src/vite-env.d.ts` — Vite client types (build fix).
+- Modify `src/App.tsx` — use the exercise array, new renderer, debug slider; `useRef` fix.
+- Modify `src/style.css` — note-state styling hooks.
+- This log.
+
+**Exercise event shape**
+
+- `Spelling = { letter: 'C'..'B'; accidental: -1|0|1; octave: number }` — stored explicitly, never derived from pitch class.
+- `NoteEvent = { index; concertMidi; written: Spelling; concert: Spelling; duration: 'q'; onsetBeats }`.
+- Concert MIDI is the canonical sounding pitch; written pitch = concert + 2 semitones (B♭ trumpet). Both spellings are stored so notation and data cannot disagree.
+- `Exercise = { id: 'c-major'; name; tempoBpm: 100; timeSignature: 4/4; tuningHz: 440; events; trailingRestBeats: 1 }`.
+- Helpers: `spellingToMidi`, `spellingToVexKey` (`bb/3`), `spellingLabel` (`B♭3`), `displaySpelling(event, mode)`, `beatDurationMs`, `expectedOnsetMs`.
+
+**Notation**
+
+- Real VexFlow staff: one system of four 4/4 measures, treble clef, key C (written) / B♭ (concert), time signature 4/4, barlines, final barline.
+- 15 quarter notes + a final quarter rest fill the four measures exactly (16 beats).
+- Written/concert toggle re-renders from the same `events` array; `displaySpelling` is a pure read, no mutation.
+- Highlight/scroll use the active note's real formatted x position (not a fixed px-per-note guess).
+- Separate styling hooks: played / current / upcoming (CSS classes plus VexFlow inline styles).
+- Temporary debug slider moves the active note (index -1 = none).
+
+**Tests**
+
+- 15 events; ascending then descending; concert MIDI sequence.
+- Written spelling C major (no accidentals), octaves C4–C5; concert spelling B♭ major (B♭, E♭), octaves B♭3–B♭4.
+- Written MIDI = concert MIDI + 2 for every event.
+- Expected onsets at 100 BPM (0…8400 ms), 16-beat total with the rest.
+- Display-mode helper returns the stored spelling without mutating the exercise.
+
+**Build fixes**
+
+- `useRef<Blob | undefined>(undefined)`.
+- `src/vite-env.d.ts` with `/// <reference types="vite/client" />`.
+
+**Risks / decisions**
+
+- Final quarter rest: documented default; four complete measures.
+- Debug slider: documented default, temporary until the runner (Task 2).
+- Desktop only; no responsive work.
+- Existing POC microphone/evaluation code stays working off the new event array; not improved (Task 2+).
+- No new dependencies (VexFlow 5.12, Vitest already installed).
