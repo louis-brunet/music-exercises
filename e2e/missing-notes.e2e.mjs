@@ -16,12 +16,13 @@ test('aligned missing-notes take reports missing rows, extras and persists the r
   for (let index = 0; index < 15; index++) {
     const cells = await rows.nth(index).locator('span').allTextContents();
     if (index >= 5 && index <= 10) {
-      expect(cells).toEqual(['—', 'Missed', '—', 'missing']);
+      expect(cells).toEqual(['—', '—', '—', 'red', 'missing']);
     } else {
       expect(cells[0]).not.toBe('—');
       expect(cells[1]).toMatch(/^[+-]?\d+¢$/);
       expect(cells[2]).not.toBe('—');
       expect(['green', 'orange', 'red']).toContain(cells[3]);
+      expect(['green', 'orange', 'red']).toContain(cells[4]);
     }
   }
   await expect(page.locator('.extra-summary')).toHaveText(/^Extra notes: 0\b/);

@@ -39,7 +39,7 @@ test('manual finish evaluates a take and saves a result', async ({ page }) => {
   const played = await page
     .locator('.note-row span')
     .evaluateAll((cells) =>
-      cells.filter((_, index) => index % 4 === 0).map((cell) => cell.textContent.trim()),
+      cells.filter((_, index) => index % 5 === 0).map((cell) => cell.textContent.trim()),
     );
   expect(played.some((text) => text !== '—')).toBe(true);
   expect(errors).toEqual([]);

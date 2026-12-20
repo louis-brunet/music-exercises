@@ -13,8 +13,9 @@ import { PyinClient } from './pyinClient';
 import { roundedMeanAbsolute } from './rhythm';
 import { buildRunnerPlan, runnerStateAt } from './runner';
 import type { RunnerPhase, RunnerPlan } from './runner';
-import { getBest, getResults, saveResult } from './storage';
-import type { Result } from './storage';
+import { summarizeTake } from './results';
+import { clearData, getBest, getResults, saveResult } from './storage';
+import type { Result, SaveOutcome } from './storage';
 import { TunerTracker, UNRELIABLE_READING, tunerDisplay } from './tuner';
 import type { TunerDisplay, TunerReading } from './tuner';
 
@@ -86,6 +87,7 @@ export default function App() {
   const [history, setHistory] = useState<Result[]>([]);
   const [last, setLast] = useState<Result | null>(null);
   const [lastEvaluation, setLastEvaluation] = useState<TakeEvaluation | null>(null);
+  const [saveOutcome, setSaveOutcome] = useState<SaveOutcome | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(true);
   const [debugOn, setDebugOn] = useState(false);
   const [liveDebug, setLiveDebug] = useState<LiveDebug | null>(null);
@@ -130,23 +132,29 @@ export default function App() {
   }, [debugOn]);
 
   const marks = useMemo(
-    () =>
-      last?.notes.map((n) =>
-        n.pitchStatus === 'green' && n.rhythmStatus === 'green'
-          ? 'green'
-          : n.pitchStatus === 'red' || n.rhythmStatus === 'red' || n.rhythmStatus === 'missing'
-            ? 'red'
-            : 'orange',
-      ) ?? [],
+    () => last?.notes.map((n) => ({ pitch: n.pitchStatus, rhythm: n.rhythmStatus })) ?? [],
     [last],
   );
+
+  const lastSummary = useMemo(() => (last ? summarizeTake(last.notes, last.tempo) : null), [last]);
 
   const load = useCallback(async () => {
     const [storedBest, storedHistory] = await Promise.all([getBest(), getResults()]);
     if (!isMounted()) return;
     setBest(storedBest);
-    setHistory(storedHistory.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8));
+    setHistory(storedHistory.slice(0, 8));
   }, [isMounted]);
+
+  const clearAllData = useCallback(async () => {
+    if (!window.confirm('Clear all practice results and the personal best stored on this device?'))
+      return;
+    try {
+      await clearData();
+      await load();
+    } catch (error) {
+      setError(errorMessage(error, 'Local data could not be cleared. Try again.'));
+    }
+  }, [load]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -267,24 +275,23 @@ export default function App() {
         };
       });
       const noteCount = events.length;
-      const pitchGreen = rows.filter((row) => row.pitchStatus === 'green').length;
-      const rhythmGreen = rows.filter((row) => row.rhythmStatus === 'green').length;
-      const allGreen = pitchGreen === noteCount && rhythmGreen === noteCount;
+      const summary = summarizeTake(rows, tempo);
       const result: Result = {
         id: crypto.randomUUID(),
         date: new Date().toISOString(),
         tempo,
-        pitchGreen,
-        rhythmGreen,
+        pitchGreen: summary.pitch.green,
+        rhythmGreen: summary.rhythm.green,
         pitchAvg: roundedMeanAbsolute(rows.map((row) => row.cents)),
         rhythmAvg: roundedMeanAbsolute(rows.map((row) => row.onsetMs)),
-        allGreen,
+        allGreen: summary.allGreen,
         notes: rows,
         extraOnsetsMs: evaluation.extras.map((extra) => Math.round(extra.adjustedTimeMs)),
         audio: audio ?? undefined,
       };
-      await saveResult(result);
+      const outcome = await saveResult(result);
       if (!isMounted()) return;
+      setSaveOutcome(outcome);
       setLastEvaluation(evaluation);
       setLast(result);
       setPhase('done');
@@ -649,6 +656,9 @@ export default function App() {
             <span>
               <i className="dot gold" /> CURRENT NOTE
             </span>
+            {marks.length > 0 && (
+              <span className="score-legend">NOTE HEAD = PITCH · DOT BELOW = RHYTHM</span>
+            )}
             <span>
               {phase === 'playing'
                 ? `${String(active + 1)} / ${String(events.length)}`
@@ -797,7 +807,7 @@ export default function App() {
         </aside>
       </section>
 
-      {last && (
+      {last && lastSummary && (
         <section className="results panel">
           <div className="panel-head">
             <div>
@@ -805,32 +815,46 @@ export default function App() {
               <h2>{last.allGreen ? 'Excellent performance' : 'Practice results'}</h2>
               <p>
                 {new Date(last.date).toLocaleString()} · {last.tempo} BPM
+                {last.allGreen && !saveOutcome?.isPersonalBest && best !== null
+                  ? ` · BEST ${String(best)} BPM`
+                  : ''}
               </p>
             </div>
             <span className={`result-badge ${last.allGreen ? 'perfect' : ''}`}>
-              {last.allGreen ? 'PERSONAL BEST ELIGIBLE' : 'KEEP PRACTISING'}
+              {saveOutcome?.isPersonalBest
+                ? 'NEW PERSONAL BEST'
+                : last.allGreen
+                  ? 'ALL GREEN'
+                  : 'KEEP PRACTISING'}
             </span>
           </div>
           <div className="kpi-grid">
             <div className="kpi">
-              <span>PITCH GREEN</span>
-              <strong>
-                {last.pitchGreen}
-                <small>/{events.length}</small>
+              <span>PITCH GREEN / ORANGE / RED</span>
+              <strong className="kpi-counts">
+                <em className="chip green">{String(lastSummary.pitch.green)}</em>
+                <em className="chip orange">{String(lastSummary.pitch.orange)}</em>
+                <em className="chip red">{String(lastSummary.pitch.red)}</em>
               </strong>
-              <div className="kpi-bar">
-                <i style={{ width: `${String((last.pitchGreen / events.length) * 100)}%` }} />
-              </div>
             </div>
             <div className="kpi">
-              <span>RHYTHM GREEN</span>
-              <strong>
-                {last.rhythmGreen}
-                <small>/{events.length}</small>
+              <span>RHYTHM GREEN / ORANGE / RED / MISSING</span>
+              <strong className="kpi-counts">
+                <em className="chip green">{String(lastSummary.rhythm.green)}</em>
+                <em className="chip orange">{String(lastSummary.rhythm.orange)}</em>
+                <em className="chip red">{String(lastSummary.rhythm.red)}</em>
+                <em className="chip missing">{String(lastSummary.rhythm.missing)}</em>
               </strong>
-              <div className="kpi-bar">
-                <i style={{ width: `${String((last.rhythmGreen / events.length) * 100)}%` }} />
-              </div>
+            </div>
+            <div className="kpi">
+              <span>NOTES EVALUATED</span>
+              <strong>{String(lastSummary.totalEvaluated)}</strong>
+            </div>
+            <div className="kpi">
+              <span>TEMPO</span>
+              <strong>
+                {lastSummary.tempoBpm} <small>BPM</small>
+              </strong>
             </div>
             <div className="kpi">
               <span>AVG. PITCH DEVIATION</span>
@@ -859,6 +883,11 @@ export default function App() {
               </strong>
             </div>
           </div>
+          {saveOutcome?.audioDropped && (
+            <div className="storage-note">
+              Recording not saved — browser storage limit. Result saved.
+            </div>
+          )}
           <div className="extra-summary">
             Extra notes: {String(extraOnsets.length)}
             {extraOnsets.length > 0 && (
@@ -869,8 +898,9 @@ export default function App() {
             <div className="table-head">
               <span>NOTE</span>
               <span>PLAYED</span>
-              <span>PITCH</span>
+              <span>CENTS</span>
               <span>ONSET</span>
+              <span>PITCH</span>
               <span>RHYTHM</span>
             </div>
             {last.notes.map((n, i) => (
@@ -880,11 +910,12 @@ export default function App() {
                 </b>
                 <span>{n.played ?? '—'}</span>
                 <span className={`status-text ${n.pitchStatus}`}>
-                  {n.cents === null ? 'Missed' : `${n.cents > 0 ? '+' : ''}${String(n.cents)}¢`}
+                  {n.cents === null ? '—' : `${n.cents > 0 ? '+' : ''}${String(n.cents)}¢`}
                 </span>
-                <span>
+                <span className={`status-text ${n.rhythmStatus}`}>
                   {n.onsetMs === null ? '—' : `${n.onsetMs > 0 ? '+' : ''}${String(n.onsetMs)} ms`}
                 </span>
+                <span className={`status-text ${n.pitchStatus}`}>{n.pitchStatus}</span>
                 <span className={`status-text ${n.rhythmStatus}`}>{n.rhythmStatus}</span>
               </div>
             ))}
@@ -898,7 +929,17 @@ export default function App() {
             <div className="eyebrow">YOUR PRACTICE LOG</div>
             <h2>Recent sessions</h2>
           </div>
-          <span className="private-tag">PRIVATE · STORED ON THIS DEVICE</span>
+          <div className="history-actions">
+            <span className="private-tag">PRIVATE · STORED ON THIS DEVICE</span>
+            <button
+              className="clear-btn"
+              onClick={() => {
+                void clearAllData();
+              }}
+            >
+              CLEAR DATA
+            </button>
+          </div>
         </div>
         {history.length === 0 ? (
           <p className="empty-history">
@@ -917,6 +958,7 @@ export default function App() {
                   Rhythm {h.rhythmGreen}/{events.length}
                 </span>
                 <span className={h.allGreen ? 'status-text green' : 'status-text orange'}>
+                  {h.isPersonalBest && <b className="pb-tag">★ PB</b>}
                   {h.allGreen ? 'Perfect' : 'In progress'}
                 </span>
               </div>
