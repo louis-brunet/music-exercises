@@ -88,6 +88,7 @@ export default function App() {
   const [last, setLast] = useState<Result | null>(null);
   const [lastEvaluation, setLastEvaluation] = useState<TakeEvaluation | null>(null);
   const [saveOutcome, setSaveOutcome] = useState<SaveOutcome | null>(null);
+  const [detailNote, setDetailNote] = useState<number | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(true);
   const [debugOn, setDebugOn] = useState(false);
   const [liveDebug, setLiveDebug] = useState<LiveDebug | null>(null);
@@ -132,7 +133,14 @@ export default function App() {
   }, [debugOn]);
 
   const marks = useMemo(
-    () => last?.notes.map((n) => ({ pitch: n.pitchStatus, rhythm: n.rhythmStatus })) ?? [],
+    () =>
+      last?.notes.map((n) =>
+        n.pitchStatus === 'green' && n.rhythmStatus === 'green'
+          ? 'green'
+          : n.pitchStatus === 'red' || n.rhythmStatus === 'red' || n.rhythmStatus === 'missing'
+            ? 'red'
+            : 'orange',
+      ) ?? [],
     [last],
   );
 
@@ -155,6 +163,10 @@ export default function App() {
       setError(errorMessage(error, 'Local data could not be cleared. Try again.'));
     }
   }, [load]);
+
+  const handleNotePick = useCallback((index: number) => {
+    setDetailNote(index);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -426,6 +438,7 @@ export default function App() {
       getTracker().reset();
       setTuner(UNRELIABLE_READING);
       setLast(null);
+      setDetailNote(null);
       setError('');
       setActive(-1);
       setDebugIndex(-1);
@@ -452,6 +465,8 @@ export default function App() {
   const micHelp = micHelpText(mic, micMessage);
   const caption = tunerCaption(display, mic);
   const extraOnsets = last?.extraOnsetsMs ?? [];
+  const detail =
+    detailNote !== null && last ? { index: detailNote, note: last.notes[detailNote] } : null;
 
   return (
     <main className="app-shell">
@@ -576,6 +591,7 @@ export default function App() {
             mode={written ? 'written' : 'concert'}
             activeIndex={effectiveActive}
             marks={marks}
+            onNotePick={handleNotePick}
           />
           <div className="debug-note">
             <label>
@@ -657,7 +673,30 @@ export default function App() {
               <i className="dot gold" /> CURRENT NOTE
             </span>
             {marks.length > 0 && (
-              <span className="score-legend">NOTE HEAD = PITCH · DOT BELOW = RHYTHM</span>
+              <span className="note-detail">
+                {detail ? (
+                  <>
+                    note {detail.index + 1} ·{' '}
+                    {written ? spellingLabel(events[detail.index].written) : detail.note.target} →{' '}
+                    {detail.note.played ?? '—'} ·{' '}
+                    <span className={`status-text ${detail.note.pitchStatus}`}>
+                      {detail.note.cents === null
+                        ? '—'
+                        : `${detail.note.cents > 0 ? '+' : ''}${String(detail.note.cents)}¢`}{' '}
+                      {detail.note.pitchStatus}
+                    </span>{' '}
+                    ·{' '}
+                    <span className={`status-text ${detail.note.rhythmStatus}`}>
+                      {detail.note.onsetMs === null
+                        ? '—'
+                        : `${detail.note.onsetMs > 0 ? '+' : ''}${String(detail.note.onsetMs)} ms`}{' '}
+                      {detail.note.rhythmStatus}
+                    </span>
+                  </>
+                ) : (
+                  'Hover or click a note to see its pitch and rhythm.'
+                )}
+              </span>
             )}
             <span>
               {phase === 'playing'

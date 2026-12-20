@@ -62,6 +62,17 @@ test('aligned missing-notes take reports missing rows, extras and persists the r
   expect(saved[0].audioSize).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 
+  // Drill-down: hover or click a note group to see that note's individual results.
+  // After a take the active note is the last one, so index 6 carries the played class.
+  const missingGroup = page.locator('.vf-note--played').nth(6);
+  await missingGroup.hover();
+  await expect(page.locator('.note-detail')).toContainText('missing');
+  await expect(page.locator('.note-detail')).toContainText('—');
+  await page.locator('.score-head').hover();
+  await expect(page.locator('.note-detail')).toContainText('missing');
+  await missingGroup.click();
+  await expect(page.locator('.note-detail')).toContainText('missing');
+
   await page.reload();
   await expect(page.locator('.history-row')).toHaveCount(1);
   await expect(page.locator('.history-row')).toContainText('100 BPM');

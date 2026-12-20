@@ -19,11 +19,13 @@ export function Score({
   mode,
   activeIndex,
   marks = [],
+  onNotePick,
 }: {
   exercise: Exercise;
   mode: NotationMode;
   activeIndex: number;
-  marks?: ({ pitch: string; rhythm: string } | undefined)[];
+  marks?: (string | undefined)[];
+  onNotePick?: (index: number) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -70,15 +72,9 @@ export function Score({
         'class',
         current ? 'vf-note--current' : i < activeIndex ? 'vf-note--played' : 'vf-note--upcoming',
       );
-      const mark = marks[i];
-      // With marks the head carries the pitch verdict; without them the run highlight owns the colour.
-      const colour = mark
-        ? (STATUS[mark.pitch] ?? STATUS.red)
-        : current
-          ? GOLD
-          : i < activeIndex
-            ? DIMMED
-            : NORMAL;
+      const mark: string | undefined = marks[i];
+      const status = mark === undefined ? undefined : STATUS[mark];
+      const colour = current ? GOLD : (status ?? (i < activeIndex ? DIMMED : NORMAL));
       note.setStyle({ fillStyle: colour, strokeStyle: colour });
       grouped[Math.floor(event.onsetBeats / beats)].push(note);
       eventNotes.push(note);
@@ -102,16 +98,21 @@ export function Score({
         .format([voice], stave.getNoteEndX() - stave.getNoteStartX() - 8);
       voice.draw(ctx, stave);
     });
-    eventNotes.forEach((note, i) => {
-      const mark = marks[i];
-      if (!mark) return;
-      const stave = staves[Math.floor(exercise.events[i].onsetBeats / beats)];
-      // Rhythm verdict as a filled dot below the staff under the note.
-      ctx.setFillStyle(STATUS[mark.rhythm] ?? STATUS.red);
-      ctx.beginPath();
-      ctx.arc(note.getAbsoluteX(), stave.getYForLine(4) + 18, 3.5, 0, Math.PI * 2, false);
-      ctx.fill();
-    });
+    if (onNotePick) {
+      const pick = onNotePick;
+      // The 15 event-note groups carry exactly one state class; the final rest carries none.
+      // Old listeners die with the cleared DOM on each effect re-run, so there is no teardown.
+      el.querySelectorAll('.vf-note--current, .vf-note--played, .vf-note--upcoming').forEach(
+        (group, i) => {
+          group.addEventListener('mouseenter', () => {
+            pick(i);
+          });
+          group.addEventListener('click', () => {
+            pick(i);
+          });
+        },
+      );
+    }
     el.style.minWidth = `${String(WIDTH)}px`;
     const svg = el.querySelector('svg');
     if (svg) {
@@ -134,7 +135,7 @@ export function Score({
         viewport.scrollTo({ left: 0, behavior: 'auto' });
       }
     }
-  }, [exercise, mode, activeIndex, marks]);
+  }, [exercise, mode, activeIndex, marks, onNotePick]);
   return (
     <div className="score-viewport">
       <div ref={host} />

@@ -291,6 +291,9 @@ body {
   align-items: center;
   gap: 7px;
 }
+.note-detail {
+  color: #aab5ae;
+}
 .dot {
   display: inline-block;
   width: 7px;
