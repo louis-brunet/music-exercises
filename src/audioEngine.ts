@@ -93,6 +93,14 @@ function describeMicError(error: unknown): string {
   return 'Microphone input could not be started.';
 }
 
+function closePort(port: MessagePort): void {
+  try {
+    port.close();
+  } catch {
+    // Ignore port close errors during cleanup.
+  }
+}
+
 function buildCapture(sampleRate: number, chunks: readonly CaptureChunk[]): PcmCapture | null {
   if (chunks.length === 0) return null;
   const sorted = [...chunks].sort((a, b) => a.frame - b.frame);
@@ -250,8 +258,13 @@ export class AudioEngine {
       capture.chunks = [];
       capture.node.port.onmessage = null;
       capture.node.onprocessorerror = null;
+      closePort(capture.node.port);
       try {
         capture.node.disconnect();
+      } catch {
+        // Ignore already-disconnected capture nodes.
+      }
+      try {
         capture.sink.disconnect();
       } catch {
         // Ignore already-disconnected capture nodes.
@@ -311,6 +324,14 @@ export class AudioEngine {
       node.connect(sink);
       sink.connect(resources.ctx.destination);
     } catch (error) {
+      if (node) {
+        try {
+          resources.source.disconnect(node);
+        } catch {
+          // Ignore partial source cleanup errors.
+        }
+        closePort(node.port);
+      }
       try {
         node?.disconnect();
         sink?.disconnect();
@@ -370,22 +391,34 @@ export class AudioEngine {
   }
 
   private failCapture(resources: AudioResources, capture: CaptureState, error: Error): void {
-    this.captureFailure = error;
     if (resources.capture === capture) resources.capture = null;
     capture.capturing = false;
     capture.chunks = [];
     capture.node.port.onmessage = null;
     capture.node.onprocessorerror = null;
+    closePort(capture.node.port);
     try {
       resources.source.disconnect(capture.node);
+    } catch {
+      // Ignore disconnect errors while failing capture.
+    }
+    try {
       capture.node.disconnect();
+    } catch {
+      // Ignore disconnect errors while failing capture.
+    }
+    try {
       capture.sink.disconnect();
     } catch {
       // Ignore disconnect errors while failing capture.
     }
     const pendingStop = capture.pendingStop;
     capture.pendingStop = null;
-    pendingStop?.reject(error);
+    if (pendingStop) {
+      pendingStop.reject(error);
+    } else {
+      this.captureFailure = error;
+    }
   }
 
   private async openMic(): Promise<MicState> {

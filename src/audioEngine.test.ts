@@ -20,6 +20,7 @@ const makeAudioEnv = () => {
   let workletSupported = true;
   let addModuleShouldFail = false;
   let nodeShouldFail = false;
+  let nodeConnectShouldFail = false;
   let addModuleGate: Promise<void> | null = null;
   const addModuleCalls: string[] = [];
 
@@ -65,6 +66,7 @@ const makeAudioEnv = () => {
     onmessage: ((event: MessageEvent) => void) | null = null;
     posted: unknown[] = [];
     transfers: (Transferable[] | undefined)[] = [];
+    closed = false;
 
     postMessage(message: unknown, transfer?: Transferable[]) {
       this.posted.push(message);
@@ -73,6 +75,10 @@ const makeAudioEnv = () => {
 
     emit(data: unknown) {
       this.onmessage?.({ data } as unknown as MessageEvent);
+    }
+
+    close() {
+      this.closed = true;
     }
   }
 
@@ -90,6 +96,7 @@ const makeAudioEnv = () => {
     }
 
     connect(target: unknown) {
+      if (nodeConnectShouldFail) throw new Error('worklet connect failed');
       connections.push({ from: 'worklet', to: target });
     }
 
@@ -206,6 +213,9 @@ const makeAudioEnv = () => {
     },
     setNodeShouldFail: (fail: boolean) => {
       nodeShouldFail = fail;
+    },
+    setNodeConnectShouldFail: (fail: boolean) => {
+      nodeConnectShouldFail = fail;
     },
     setAddModuleGate: (gate: Promise<void> | null) => {
       addModuleGate = gate;
@@ -496,7 +506,20 @@ describe('AudioEngine raw PCM capture', () => {
     engine3.dispose();
   });
 
-  it('rejects stop on invalid chunks and processor errors', async () => {
+  it('disconnects partial capture graph and closes the port when wiring fails', async () => {
+    const env = makeAudioEnv();
+    env.setNodeConnectShouldFail(true);
+    const engine = new AudioEngine();
+    await engine.requestMic();
+    await expect(engine.startCapture()).rejects.toThrow(/could not be initialised/);
+    const node = env.workletNodes()[0];
+    expect(node.port.closed).toBe(true);
+    expect(env.disconnected).toEqual(expect.arrayContaining(['source', 'worklet', 'gain']));
+    expect(engine.state).toBe('on');
+    engine.dispose();
+  });
+
+  it('rejects stop on invalid chunks and processor errors without repeating the error', async () => {
     const env = makeAudioEnv();
     const engine = new AudioEngine();
     await engine.requestMic();
@@ -506,15 +529,20 @@ describe('AudioEngine raw PCM capture', () => {
     node.emit({ type: 'chunk', frame: 0, samples: new Float32Array([1]) });
     node.emit({ type: 'chunk', frame: 1, samples: 'bad' });
     await expect(stopPromise).rejects.toThrow(/invalid chunk/);
+    expect(node.port.closed).toBe(true);
     expect(engine.state).toBe('on');
+    await expect(engine.stopCapture()).resolves.toBeNull();
     engine.dispose();
 
     const env2 = makeAudioEnv();
     const engine2 = new AudioEngine();
     await engine2.requestMic();
     await engine2.startCapture();
-    env2.workletNodes()[0].triggerProcessorError();
+    const node2 = env2.workletNodes()[0];
+    node2.triggerProcessorError();
     await expect(engine2.stopCapture()).rejects.toThrow(/processor failed/);
+    expect(node2.port.closed).toBe(true);
+    await expect(engine2.stopCapture()).resolves.toBeNull();
     engine2.dispose();
   });
 
@@ -523,9 +551,11 @@ describe('AudioEngine raw PCM capture', () => {
     const engine = new AudioEngine();
     await engine.requestMic();
     await engine.startCapture();
+    const node = env.workletNodes()[0];
     const stopPromise = engine.stopCapture();
     engine.dispose();
     await expect(stopPromise).rejects.toThrow(/disposed/);
+    expect(node.port.closed).toBe(true);
     expect(env.disconnected).toContain('worklet');
     expect(env.trackStopCalls()).toBe(1);
     expect(env.closeCalls()).toBe(1);
