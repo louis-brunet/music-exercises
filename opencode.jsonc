@@ -3,6 +3,9 @@
   "permissions": [
     { "action": "shell", "resource": "git add *", "effect": "allow" },
     { "action": "shell", "resource": "git commit *", "effect": "allow" },
+    { "action": "shell", "resource": "npm run e2e *", "effect": "allow" },
+    { "action": "shell", "resource": "npm run format:check *", "effect": "allow" },
+    { "action": "shell", "resource": "npx prettier *", "effect": "allow" },
     { "action": "shell", "resource": "npx vitest *", "effect": "allow" },
   ],
 }
