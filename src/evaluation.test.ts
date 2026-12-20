@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { C_MAJOR_SCALE, expectedOnsetMs } from './domain';
 import {
+  PITCH_EDGE_SKIP_MS,
   PITCH_GREEN_CENTS,
+  PITCH_MIN_STABLE_FRAMES,
   PITCH_ORANGE_CENTS,
   classifyPitchDeviation,
   evaluateTake,
@@ -154,6 +156,11 @@ describe('evaluateTake seam', () => {
 describe('stable-window pitch fixtures', () => {
   const expected = expectedTimes(100);
 
+  it('pins the stable-window constants', () => {
+    expect(PITCH_EDGE_SKIP_MS).toBe(100);
+    expect(PITCH_MIN_STABLE_FRAMES).toBe(3);
+  });
+
   // One on-time note (20 ms frame cadence, 500 ms span) with a per-offset frame-cents profile.
   const noteWithFrames = (
     index: number,
@@ -267,6 +274,33 @@ describe('stable-window pitch fixtures', () => {
     expect(result.notes[2].pitchStatus).toBe('green');
   });
 
+  it('keeps contaminated attack and tail edges out of the scored median', () => {
+    // Discriminating fixture: a 400 ms note (skip = 100 ms per side) with BOTH edges at +300
+    // cents. Scoring all 20 frames instead of the 10 stable ones puts the upper median of the
+    // even-count set on the contaminated half, so this test fails if the window is removed.
+    const index = 6;
+    const midi = C_MAJOR_SCALE.events[index].concertMidi;
+    const frames: PerformedFrame[] = [];
+    for (let offsetMs = 0; offsetMs < 400; offsetMs += 20) {
+      const edge = offsetMs < 100 || offsetMs >= 300;
+      frames.push({
+        timeMs: expected[index] + offsetMs,
+        frequencyHz: tunedFrequency(midi, edge ? 300 : 0),
+        clarity: 0.9,
+      });
+    }
+    const note: PerformedNote = {
+      timeMs: expected[index],
+      frequencyHz: tunedFrequency(midi),
+      durationMs: 400,
+      clarity: 0.9,
+      frames,
+    };
+    const result = evaluateTake(C_MAJOR_SCALE, takeWith(index, note), 100);
+    expect(result.notes[index].cents).toBe(0);
+    expect(result.notes[index].pitchStatus).toBe('green');
+  });
+
   it('scores a matched note with too few stable frames red with null cents', () => {
     const midi = C_MAJOR_SCALE.events[9].concertMidi;
     const sparse: PerformedNote = {
@@ -317,6 +351,29 @@ describe('stable-window pitch fixtures', () => {
       pitchStatus: 'green',
       rhythmStatus: 'orange',
       onsetMs: 50,
+    });
+  });
+
+  it('scores cents from the detected note’s own timeline, not the expected slot', () => {
+    // Discriminating fixture: +250 ms late (still inside the half-beat grace) with a short span,
+    // so only the note's own frames can score it — an expected-slot window would find no frames
+    // in [expected + 75, expected + 225) and go red/null instead of green.
+    const index = 11;
+    const midi = C_MAJOR_SCALE.events[index].concertMidi;
+    const timeMs = expected[index] + 250;
+    const note: PerformedNote = {
+      timeMs,
+      frequencyHz: tunedFrequency(midi, 10),
+      durationMs: 300,
+      clarity: 0.9,
+      frames: framesAt(timeMs, tunedFrequency(midi, 10), 300),
+    };
+    const result = evaluateTake(C_MAJOR_SCALE, takeWith(index, note), 100);
+    expect(result.notes[index]).toMatchObject({
+      onsetMs: 250,
+      rhythmStatus: 'red',
+      cents: 10,
+      pitchStatus: 'green',
     });
   });
 });
