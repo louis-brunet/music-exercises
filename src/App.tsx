@@ -202,6 +202,30 @@ export default function App() {
     const buffer = new Float32Array(analyser.fftSize);
     const tracker = getTracker();
 
+    const analyse = (now: number): number | null => {
+      if (now - lastAnalysis.current <= 45) return null;
+      lastAnalysis.current = now;
+      analyser.getFloatTimeDomainData(buffer);
+      const detected = detectPitch(buffer, ctx.sampleRate);
+      if (!detected) {
+        setTuner(tracker.update(null, now));
+        return null;
+      }
+      const pitch = hzToPitch(detected.frequency);
+      setTuner(
+        tracker.update(
+          {
+            frequency: detected.frequency,
+            midi: pitch.midi,
+            clarity: detected.clarity,
+            time: now,
+          },
+          now,
+        ),
+      );
+      return pitch.midi;
+    };
+
     const tick = () => {
       if (doneRef.current) return;
       const plan = planRef.current;
@@ -209,6 +233,7 @@ export default function App() {
 
       const elapsedMs = Math.max(0, (ctx.currentTime - originSecRef.current) * 1000);
       const runner = runnerStateAt(plan, elapsedMs);
+      const now = ctx.currentTime * 1000;
 
       if (runner.phase === 'done') {
         void finish();
@@ -220,52 +245,32 @@ export default function App() {
         setPhase(runner.phase);
       }
 
-      if (runner.phase === 'countin') {
-        setCount(runner.countInRemaining);
-        raf.current = requestAnimationFrame(tick);
-        return;
-      }
+      if (runner.phase === 'playing') {
+        const idx = runner.activeIndex;
+        setActive(idx);
+        setCount(0);
 
-      const idx = runner.activeIndex;
-      setActive(idx);
-      setCount(0);
-
-      const now = ctx.currentTime * 1000;
-      if (elapsedMs < plan.notesEndMs && now - lastAnalysis.current > 45) {
-        lastAnalysis.current = now;
-        analyser.getFloatTimeDomainData(buffer);
-        const detected = detectPitch(buffer, ctx.sampleRate);
-        if (detected) {
-          const pitch = hzToPitch(detected.frequency);
-          setTuner(
-            tracker.update(
-              {
-                frequency: detected.frequency,
-                midi: pitch.midi,
-                clarity: detected.clarity,
-                time: now,
-              },
-              now,
-            ),
-          );
+        const midi = analyse(now);
+        if (midi !== null && elapsedMs < plan.notesEndMs && idx >= 0 && idx < events.length) {
           const target = events[idx].concertMidi;
-          noteSamples.current[idx].push((pitch.midi - target) * 100);
+          noteSamples.current[idx].push((midi - target) * 100);
           if (!noteSeen.current[idx]) {
             noteSeen.current[idx] = true;
             noteOnsets.current[idx] = elapsedMs - plan.exerciseStartMs;
           }
           if (
             restartOnMistake &&
-            Math.abs(pitch.midi - target) > 1.6 &&
+            Math.abs(midi - target) > 1.6 &&
             elapsedMs > plan.displayOnsetsMs[idx] + 100
           ) {
             setError(
               'Wrong note detected. Restart mode is enabled; finish this attempt and start again.',
             );
           }
-        } else {
-          setTuner(tracker.update(null, now));
         }
+      } else {
+        setCount(runner.countInRemaining);
+        analyse(now);
       }
       raf.current = requestAnimationFrame(tick);
     };
