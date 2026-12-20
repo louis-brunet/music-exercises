@@ -455,4 +455,81 @@ describe('detectOnsets', () => {
     })).reverse();
     expect(detectOnsets(frames, TEST_OPTIONS)).toEqual([{ timeMs: 400 }, { timeMs: 640 }]);
   });
+
+  it('detects a soft attack over a loud tail with default tuning and slow pitch', () => {
+    const result = detectOnsets(
+      makeFrames(1400, (timeMs) => ({
+        rms: timeMs >= 608 ? 0.034 : 0.02,
+        flux: timeMs === 608 ? 0.004 : 0,
+        pitch: timeMs >= 816 && timeMs % 48 === 0 ? pitch(62) : null,
+      })),
+    );
+    expect(result).toEqual([{ timeMs: 608 }]);
+  });
+
+  it('detects a smooth slurred half-step transition from a low flux hump with default tuning', () => {
+    const fluxHump: Record<number, number> = {
+      576: 0.002,
+      592: 0.004,
+      608: 0.007,
+      624: 0.009,
+      640: 0.007,
+      656: 0.004,
+      672: 0.002,
+    };
+    const result = detectOnsets(
+      makeFrames(1400, (timeMs) => ({
+        rms: LOUD_RMS,
+        flux: fluxHump[timeMs] ?? 0,
+        pitch: timeMs % 48 === 0 ? pitch(timeMs >= 640 ? 61 : 60) : null,
+      })),
+    );
+    expect(result).toEqual([{ timeMs: 624 }]);
+  });
+
+  it('detects a legato flux bump after a sustained high-flux state with default tuning', () => {
+    const result = detectOnsets(
+      makeFrames(1400, (timeMs) => ({
+        rms: LOUD_RMS,
+        flux: timeMs === 1008 ? 0.08 : 0.05,
+        pitch: timeMs % 48 === 0 ? pitch(timeMs >= 1008 ? 62 : 60) : null,
+      })),
+    );
+    expect(result).toEqual([{ timeMs: 1008 }]);
+  });
+
+  it('anchors a legato transition after oscillating high-flux vibrato to the transition frame', () => {
+    const result = detectOnsets(
+      makeFrames(1400, (timeMs) => ({
+        rms: LOUD_RMS,
+        flux: timeMs === 1008 ? 0.08 : timeMs % 64 === 0 ? 0.05 : 0.03,
+        pitch: timeMs % 48 === 0 ? pitch(timeMs >= 1008 ? 62 : 60) : null,
+      })),
+    );
+    expect(result).toEqual([{ timeMs: 1008 }]);
+  });
+
+  it('does not retrigger on vibrato wobble and an octave glitch with default tuning', () => {
+    const result = detectOnsets(
+      makeFrames(1600, (timeMs) => ({
+        rms: timeMs >= 400 ? LOUD_RMS : QUIET_RMS,
+        flux: timeMs >= 400 && (timeMs - 400) % 160 === 0 ? 0.3 : 0,
+        pitch:
+          timeMs >= 480 && timeMs % 48 === 0
+            ? pitch(timeMs === 1056 ? 72 : 60 + 0.2 * Math.sin(timeMs / 90))
+            : null,
+      })),
+    );
+    expect(result).toEqual([{ timeMs: 400 }]);
+  });
+
+  it('rejects an attack whose pitch arrives after the extended confirmation window', () => {
+    const result = detectOnsets(
+      makeFrames(1400, (timeMs) => ({
+        rms: timeMs >= 400 ? LOUD_RMS : QUIET_RMS,
+        pitch: timeMs >= 672 && timeMs % 48 === 0 ? pitch(60) : null,
+      })),
+    );
+    expect(result).toEqual([]);
+  });
 });
