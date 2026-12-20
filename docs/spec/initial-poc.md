@@ -207,7 +207,7 @@ It should:
 
 ### 5.3 Completing an exercise
 
-The exercise should finish automatically when the final note has been evaluated.
+The exercise should finish automatically when the final measure ends (the final note has been evaluated and the trailing rest has elapsed).
 
 A manual Finish control should also be available.
 
@@ -576,7 +576,7 @@ The following criteria define the intended POC experience.
 - [ ] A one-bar count-in occurs before the first note.
 - [ ] The exercise begins recording and evaluating after the count-in.
 - [ ] The user can finish manually.
-- [ ] The exercise finishes automatically after the final note.
+- [ ] The exercise finishes automatically at the end of the final measure.
 
 ### Tuner and audio
 

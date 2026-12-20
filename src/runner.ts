@@ -1,10 +1,8 @@
-import { beatDurationMs, expectedOnsetMs } from './domain';
+import { beatDurationMs, expectedOnsetMs, totalBeats } from './domain';
 import type { Exercise } from './domain';
 
 export type RunnerPhase = 'idle' | 'countin' | 'playing' | 'done';
 export type ActiveRunnerPhase = Exclude<RunnerPhase, 'idle'>;
-
-export const FINISH_TAIL_MS = 180;
 
 export interface Click {
   beat: number;
@@ -16,6 +14,7 @@ export interface RunnerPlan {
   countInBeats: number;
   noteCount: number;
   exerciseStartMs: number;
+  notesEndMs: number;
   displayOnsetsMs: number[];
   finishMs: number;
   clicks: Click[];
@@ -31,8 +30,10 @@ export function buildRunnerPlan(exercise: Exercise, tempoBpm = exercise.tempoBpm
   const beatMs = beatDurationMs(exercise, tempoBpm);
   const countInBeats = exercise.timeSignature.beats;
   const exerciseStartMs = countInBeats * beatMs;
+  const exerciseBeats = totalBeats(exercise);
   const lastEvent = exercise.events[exercise.events.length - 1];
-  const finishMs = exerciseStartMs + (lastEvent.onsetBeats + 1) * beatMs + FINISH_TAIL_MS;
+  const notesEndMs = exerciseStartMs + (lastEvent.onsetBeats + 1) * beatMs;
+  const finishMs = exerciseStartMs + exerciseBeats * beatMs;
   const displayOnsetsMs = exercise.events.map(
     (event) => exerciseStartMs + expectedOnsetMs(event, exercise, tempoBpm),
   );
@@ -41,10 +42,10 @@ export function buildRunnerPlan(exercise: Exercise, tempoBpm = exercise.tempoBpm
   for (let beat = 0; beat < countInBeats; beat++) {
     clicks.push({ beat, accent: beat === 0 });
   }
-  for (const event of exercise.events) {
+  for (let beat = 0; beat < exerciseBeats; beat++) {
     clicks.push({
-      beat: countInBeats + event.onsetBeats,
-      accent: event.onsetBeats % exercise.timeSignature.beats === 0,
+      beat: countInBeats + beat,
+      accent: beat % exercise.timeSignature.beats === 0,
     });
   }
 
@@ -53,6 +54,7 @@ export function buildRunnerPlan(exercise: Exercise, tempoBpm = exercise.tempoBpm
     countInBeats,
     noteCount: exercise.events.length,
     exerciseStartMs,
+    notesEndMs,
     displayOnsetsMs,
     finishMs,
     clicks,

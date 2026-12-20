@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { C_MAJOR_SCALE } from './domain';
-import { FINISH_TAIL_MS, buildRunnerPlan, runnerStateAt } from './runner';
+import { C_MAJOR_SCALE, totalBeats } from './domain';
+import { buildRunnerPlan, runnerStateAt } from './runner';
 
 describe('buildRunnerPlan', () => {
   it('uses the selected tempo for beat duration', () => {
@@ -16,18 +16,31 @@ describe('buildRunnerPlan', () => {
     expect(buildRunnerPlan(C_MAJOR_SCALE, 120).exerciseStartMs).toBe(2000);
   });
 
-  it('finishes after the final note plus a short tail, not the trailing rest', () => {
-    expect(FINISH_TAIL_MS).toBe(180);
-    expect(buildRunnerPlan(C_MAJOR_SCALE, 100).finishMs).toBe((4 + 15) * 600 + 180);
-    expect(buildRunnerPlan(C_MAJOR_SCALE, 100).finishMs).toBe(11580);
-    expect(buildRunnerPlan(C_MAJOR_SCALE, 120).finishMs).toBe(9680);
+  it('finishes at the end of the final measure after the trailing rest beat', () => {
+    const plan = buildRunnerPlan(C_MAJOR_SCALE, 100);
+    expect(totalBeats(C_MAJOR_SCALE)).toBe(16);
+    expect(plan.finishMs).toBe(plan.exerciseStartMs + totalBeats(C_MAJOR_SCALE) * plan.beatMs);
+    expect(plan.finishMs).toBe(2400 + 16 * 600);
+    expect(plan.finishMs).toBe(12000);
+    const fast = buildRunnerPlan(C_MAJOR_SCALE, 120);
+    expect(fast.finishMs).toBe(fast.exerciseStartMs + totalBeats(C_MAJOR_SCALE) * fast.beatMs);
+    expect(fast.finishMs).toBe(10000);
   });
 
-  it('schedules clicks on every count-in and note beat with accents on beat 1 of each bar', () => {
+  it('ends note sampling at the final note but finishes after the trailing rest', () => {
     const plan = buildRunnerPlan(C_MAJOR_SCALE, 100);
-    expect(plan.clicks).toHaveLength(4 + 15);
-    expect(plan.clicks.map((click) => click.beat)).toEqual([...Array(19).keys()]);
-    expect(plan.clicks.some((click) => click.beat === 19)).toBe(false);
+    expect(plan.notesEndMs).toBe(2400 + 15 * 600);
+    expect(plan.notesEndMs).toBe(11400);
+    const fast = buildRunnerPlan(C_MAJOR_SCALE, 120);
+    expect(fast.notesEndMs).toBe(2000 + 15 * 500);
+    expect(fast.notesEndMs).toBe(9500);
+  });
+
+  it('schedules clicks on every count-in and exercise measure beat with bar accents', () => {
+    const plan = buildRunnerPlan(C_MAJOR_SCALE, 100);
+    expect(plan.clicks).toHaveLength(4 + 16);
+    expect(plan.clicks.map((click) => click.beat)).toEqual([...Array(20).keys()]);
+    expect(plan.clicks[19]).toEqual({ beat: 19, accent: false });
     expect(plan.clicks.filter((click) => click.accent).map((click) => click.beat)).toEqual([
       0, 4, 8, 12, 16,
     ]);
@@ -87,7 +100,18 @@ describe('runnerStateAt', () => {
     });
   });
 
-  it('reports done at finish time with the final note active', () => {
+  it('stays playing through the trailing rest beat and is done at finish time', () => {
+    const trailingRestStartMs = plan.exerciseStartMs + 15 * plan.beatMs;
+    expect(runnerStateAt(plan, trailingRestStartMs)).toEqual({
+      phase: 'playing',
+      activeIndex: 14,
+      countInRemaining: 0,
+    });
+    expect(runnerStateAt(plan, plan.finishMs - 1)).toEqual({
+      phase: 'playing',
+      activeIndex: 14,
+      countInRemaining: 0,
+    });
     expect(runnerStateAt(plan, plan.finishMs)).toEqual({
       phase: 'done',
       activeIndex: 14,
@@ -100,7 +124,17 @@ describe('runnerStateAt', () => {
     });
   });
 
-  it('never reports an active index beyond the last note', () => {
-    expect(runnerStateAt(plan, plan.finishMs - 1).activeIndex).toBe(plan.noteCount - 1);
+  it('finishes through the final measure boundary at a faster tempo', () => {
+    const fast = buildRunnerPlan(C_MAJOR_SCALE, 120);
+    expect(runnerStateAt(fast, fast.finishMs - 1)).toEqual({
+      phase: 'playing',
+      activeIndex: 14,
+      countInRemaining: 0,
+    });
+    expect(runnerStateAt(fast, fast.finishMs)).toEqual({
+      phase: 'done',
+      activeIndex: 14,
+      countInRemaining: 0,
+    });
   });
 });

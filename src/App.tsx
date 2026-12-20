@@ -231,7 +231,7 @@ export default function App() {
       setCount(0);
 
       const now = currentAudio.ctx.currentTime * 1000;
-      if (now - lastAnalysis.current > 45) {
+      if (elapsedMs < plan.notesEndMs && now - lastAnalysis.current > 45) {
         lastAnalysis.current = now;
         currentAudio.analyser.getFloatTimeDomainData(buffer);
         const detected = detectPitch(buffer, currentAudio.ctx.sampleRate);
