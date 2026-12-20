@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   C_MAJOR_SCALE,
+  WRITTEN_TRANSPOSITION_SEMITONES,
   beatDurationMs,
+  concertToWrittenMidi,
   displaySpelling,
   expectedOnsetMs,
+  midiToSpelling,
   spellingLabel,
   spellingToMidi,
   spellingToVexKey,
   totalBeats,
+  writtenToConcertMidi,
 } from './domain';
 
 const WRITTEN_LETTERS = [
@@ -123,5 +127,47 @@ describe('spelling helpers', () => {
     expect(displaySpelling(event, 'written')).toBe(event.written);
     expect(displaySpelling(event, 'concert')).toBe(event.concert);
     expect(JSON.stringify(C_MAJOR_SCALE)).toBe(before);
+  });
+});
+
+describe('midiToSpelling', () => {
+  it('names all 12 pitch classes with trumpet-friendly flats', () => {
+    const labels = Array.from({ length: 12 }, (_, i) => spellingLabel(midiToSpelling(60 + i)));
+    expect(labels).toEqual([
+      'C4',
+      'D♭4',
+      'D4',
+      'E♭4',
+      'E4',
+      'F4',
+      'G♭4',
+      'G4',
+      'A♭4',
+      'A4',
+      'B♭4',
+      'B4',
+    ]);
+    for (let midi = 0; midi <= 127; midi++) {
+      expect(midiToSpelling(midi).accidental).toBeLessThanOrEqual(0);
+    }
+  });
+
+  it('handles octave boundaries', () => {
+    expect(spellingLabel(midiToSpelling(59))).toBe('B3');
+    expect(spellingLabel(midiToSpelling(60))).toBe('C4');
+    expect(spellingLabel(midiToSpelling(71))).toBe('B4');
+    expect(spellingLabel(midiToSpelling(72))).toBe('C5');
+    expect(spellingLabel(midiToSpelling(58))).toBe('B♭3');
+  });
+
+  it('transposes concert and written pitch by a major second', () => {
+    expect(WRITTEN_TRANSPOSITION_SEMITONES).toBe(2);
+    expect(concertToWrittenMidi(58)).toBe(60);
+    expect(writtenToConcertMidi(60)).toBe(58);
+    expect(spellingLabel(midiToSpelling(concertToWrittenMidi(58)))).toBe('C4');
+    expect(spellingLabel(midiToSpelling(58))).toBe('B♭3');
+    for (let midi = 48; midi <= 84; midi++) {
+      expect(concertToWrittenMidi(writtenToConcertMidi(midi))).toBe(midi);
+    }
   });
 });

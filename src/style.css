@@ -377,12 +377,17 @@ body {
 .mic-status.on {
   color: #65bb91;
 }
+.mic-status.requesting {
+  color: #d4ad72;
+}
+.mic-status.denied,
+.mic-status.unavailable,
 .mic-status.error {
   color: #e27d70;
 }
 .tuner-note {
   text-align: center;
-  padding: 23px 0 14px;
+  padding: 23px 0 6px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -397,6 +402,32 @@ body {
 .tuner-note span {
   font-size: 11px;
   color: #9daaa6;
+}
+.tuner-note.unreliable strong {
+  color: #6f7f7c;
+}
+.tuner-note.unreliable span {
+  color: #74827f;
+}
+.tuner-indicator {
+  text-align: center;
+  font:
+    500 9px 'DM Mono',
+    monospace;
+  letter-spacing: 1px;
+  margin: 0 0 8px;
+}
+.tuner-indicator.in-tune {
+  color: #6fc7c0;
+}
+.tuner-indicator.sharp {
+  color: #d98f6a;
+}
+.tuner-indicator.flat {
+  color: #8fa6d8;
+}
+.tuner-indicator.unreliable {
+  color: #74827f;
 }
 .needle-wrap {
   padding: 10px 0 4px;
@@ -468,6 +499,18 @@ body {
 .needle-labels span:nth-child(2) {
   color: #65b18a;
 }
+.needle-wrap.unreliable .needle-track {
+  background: none;
+  border-bottom-color: #334145;
+  opacity: 0.4;
+}
+.needle-wrap.unreliable .tick.center {
+  height: 9px;
+  background: #81908a;
+}
+.needle-wrap.unreliable .needle-labels span:nth-child(2) {
+  color: #74827f;
+}
 .frequency {
   display: flex;
   justify-content: space-between;
@@ -482,6 +525,9 @@ body {
     monospace;
   color: #d5b17b;
 }
+.frequency.unreliable strong {
+  color: #6f7f7c;
+}
 .tuner-foot {
   text-align: center;
   font:
@@ -494,10 +540,30 @@ body {
   color: #c39b60;
   padding: 0 4px;
 }
+.mic-help {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #5a3f3c;
+  border-radius: 6px;
+  background: rgba(169, 92, 80, 0.12);
+  color: #e0a9a0;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.mic-help p {
+  margin: 0;
+}
 .mic-btn {
   width: 100%;
   margin-top: 16px;
   padding: 10px;
+}
+.mic-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.mic-btn:disabled:hover {
+  background: #c59b5e;
 }
 .guide-panel h3 {
   margin-bottom: 19px;

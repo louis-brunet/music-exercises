@@ -23,6 +23,17 @@ describe('hzToPitch', () => {
   it('reports positive cents for a sharp A4', () => {
     expect(hzToPitch(440 * 2 ** (20 / 1200)).cents).toBe(20);
   });
+
+  it('accepts an A4 tuning reference override', () => {
+    expect(hzToPitch(442, 442).note).toBe('A4');
+    expect(hzToPitch(442, 442).cents).toBe(0);
+    expect(hzToPitch(440, 442).cents).toBeLessThan(0);
+  });
+
+  it('uses flat-friendly note spelling', () => {
+    expect(hzToPitch(369.9944).note).toBe('G♭4');
+    expect(hzToPitch(311.127).note).toBe('E♭4');
+  });
 });
 
 describe('detectPitch', () => {

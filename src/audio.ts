@@ -1,3 +1,5 @@
+import { midiToSpelling, spellingLabel } from './domain';
+
 export interface PitchFrame {
   frequency: number;
   midi: number;
@@ -6,14 +8,13 @@ export interface PitchFrame {
   clarity: number;
   time: number;
 }
-const names = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
-export function hzToPitch(hz: number): Omit<PitchFrame, 'time' | 'clarity'> {
-  const midi = 69 + 12 * Math.log2(hz / 440);
+export function hzToPitch(hz: number, a4Hz = 440): Omit<PitchFrame, 'time' | 'clarity'> {
+  const midi = 69 + 12 * Math.log2(hz / a4Hz);
   const rounded = Math.round(midi);
   return {
     frequency: hz,
     midi,
-    note: `${names[((rounded % 12) + 12) % 12]}${String(Math.floor(rounded / 12) - 1)}`,
+    note: spellingLabel(midiToSpelling(rounded)),
     cents: Math.round((midi - rounded) * 100),
   };
 }

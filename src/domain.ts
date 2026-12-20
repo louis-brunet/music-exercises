@@ -34,6 +34,33 @@ export const spellingToVexKey = ({ letter, accidental, octave }: Spelling) =>
 export const spellingLabel = ({ letter, accidental, octave }: Spelling) =>
   `${letter}${accidental < 0 ? '♭' : accidental > 0 ? '♯' : ''}${String(octave)}`;
 
+const FLAT_PITCH_CLASSES: { letter: Letter; accidental: -1 | 0 | 1 }[] = [
+  { letter: 'C', accidental: 0 },
+  { letter: 'D', accidental: -1 },
+  { letter: 'D', accidental: 0 },
+  { letter: 'E', accidental: -1 },
+  { letter: 'E', accidental: 0 },
+  { letter: 'F', accidental: 0 },
+  { letter: 'G', accidental: -1 },
+  { letter: 'G', accidental: 0 },
+  { letter: 'A', accidental: -1 },
+  { letter: 'A', accidental: 0 },
+  { letter: 'B', accidental: -1 },
+  { letter: 'B', accidental: 0 },
+];
+
+export const midiToSpelling = (midi: number): Spelling => {
+  const rounded = Math.round(midi);
+  const pitchClass = ((rounded % 12) + 12) % 12;
+  const { letter, accidental } = FLAT_PITCH_CLASSES[pitchClass];
+  return { letter, accidental, octave: Math.floor(rounded / 12) - 1 };
+};
+
+// B♭ trumpet: written pitch is a major second above sounding (concert) pitch.
+export const WRITTEN_TRANSPOSITION_SEMITONES = 2;
+export const concertToWrittenMidi = (midi: number) => midi + WRITTEN_TRANSPOSITION_SEMITONES;
+export const writtenToConcertMidi = (midi: number) => midi - WRITTEN_TRANSPOSITION_SEMITONES;
+
 export const displaySpelling = (event: NoteEvent, mode: NotationMode) => event[mode];
 
 export const beatDurationMs = (exercise: Exercise, tempoBpm = exercise.tempoBpm) =>

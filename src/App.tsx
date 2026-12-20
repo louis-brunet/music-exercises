@@ -1,21 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { detectPitch, hzToPitch } from './audio';
-import type { PitchFrame } from './audio';
-import { C_MAJOR_SCALE, beatDurationMs, spellingLabel } from './domain';
+import { AudioEngine } from './audioEngine';
+import type { MicState } from './audioEngine';
+import { C_MAJOR_SCALE, beatDurationMs, midiToSpelling, spellingLabel } from './domain';
 import { Metronome } from './metronome';
 import { Score } from './notation';
 import { buildRunnerPlan, runnerStateAt } from './runner';
 import type { RunnerPhase, RunnerPlan } from './runner';
 import { getBest, getResults, saveResult } from './storage';
 import type { Result } from './storage';
+import { TunerTracker, UNRELIABLE_READING, tunerDisplay } from './tuner';
+import type { TunerReading } from './tuner';
 
 const RUN_LEAD_SEC = 0.06;
 const events = C_MAJOR_SCALE.events;
 
-const midiLabel = (midi: number) => {
-  const pc = ((midi % 12) + 12) % 12;
-  const octave = Math.floor(midi / 12) - 1;
-  return `${['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'][pc]}${String(octave)}`;
+const MIC_STATUS_LABEL: Record<MicState, string> = {
+  off: '○ OFF',
+  requesting: '◌ REQUESTING…',
+  on: '● LIVE',
+  denied: '● DENIED',
+  unavailable: '● UNAVAILABLE',
+  error: '● ERROR',
+};
+
+const micHelpText = (mic: MicState, message: string) => {
+  if (mic === 'denied') {
+    return 'Microphone access is blocked. Allow the microphone for this site in your browser (padlock icon in the address bar), then try again.';
+  }
+  if (mic === 'unavailable') {
+    return 'No microphone was found. Connect a microphone and try again.';
+  }
+  if (mic === 'error') {
+    return message || 'The microphone could not be started. Check your audio device and try again.';
+  }
+  return '';
 };
 
 const status = (v: number, green: number, orange: number) =>
@@ -34,8 +53,9 @@ export default function App() {
   const [count, setCount] = useState(C_MAJOR_SCALE.timeSignature.beats);
   const [active, setActive] = useState(-1);
   const [debugIndex, setDebugIndex] = useState(-1);
-  const [frames, setFrames] = useState<PitchFrame | null>(null);
-  const [mic, setMic] = useState<'off' | 'on' | 'error'>('off');
+  const [tuner, setTuner] = useState<TunerReading>(UNRELIABLE_READING);
+  const [mic, setMic] = useState<MicState>('off');
+  const [micMessage, setMicMessage] = useState('');
   const [error, setError] = useState('');
   const [best, setBest] = useState<number | null>(null);
   const [history, setHistory] = useState<Result[]>([]);
@@ -43,14 +63,8 @@ export default function App() {
   const [restartOnMistake, setRestartOnMistake] = useState(false);
   const [metronomeOn, setMetronomeOn] = useState(true);
 
-  const audioRef = useRef<{
-    ctx: AudioContext;
-    stream: MediaStream;
-    source: MediaStreamAudioSourceNode;
-    analyser: AnalyserNode;
-    recorder: MediaRecorder | null;
-    chunks: Blob[];
-  } | null>(null);
+  const engineRef = useRef<AudioEngine | null>(null);
+  const trackerRef = useRef<TunerTracker | null>(null);
   const raf = useRef<number>(0);
   const originSecRef = useRef(0);
   const planRef = useRef<RunnerPlan | null>(null);
@@ -59,10 +73,19 @@ export default function App() {
   const noteSamples = useRef<number[][]>([]);
   const noteOnsets = useRef<(number | null)[]>([]);
   const noteSeen = useRef<boolean[]>([]);
-  const lastDetected = useRef(0);
   const lastAnalysis = useRef(0);
   const doneRef = useRef(false);
-  const audioBlob = useRef<Blob | undefined>(undefined);
+  const startPendingRef = useRef(false);
+
+  const getEngine = useCallback(() => {
+    engineRef.current ??= new AudioEngine();
+    return engineRef.current;
+  }, []);
+
+  const getTracker = useCallback(() => {
+    trackerRef.current ??= new TunerTracker();
+    return trackerRef.current;
+  }, []);
 
   const running = phase === 'countin' || phase === 'playing';
   const effectiveActive = debugIndex >= 0 ? debugIndex : active;
@@ -95,42 +118,26 @@ export default function App() {
       cancelAnimationFrame(raf.current);
       metronomeRef.current?.stop();
       metronomeRef.current = null;
-      audioRef.current?.stream.getTracks().forEach((track) => {
-        track.stop();
-      });
-      void audioRef.current?.ctx.close();
+      engineRef.current?.dispose();
+      engineRef.current = null;
     };
   }, []);
 
-  const enableMic = useCallback(async () => {
-    try {
-      setError('');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
-      const ctx = new AudioContext();
-      await ctx.resume();
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 2048;
-      analyser.smoothingTimeConstant = 0;
-      source.connect(analyser);
-      let recorder: MediaRecorder | null = null;
-      try {
-        recorder = new MediaRecorder(stream);
-        recorder.ondataavailable = (event) => {
-          if (event.data.size) audioRef.current?.chunks.push(event.data);
-        };
-      } catch {
-        // Recording is optional; the exercise still runs without a MediaRecorder.
-      }
-      audioRef.current = { ctx, stream, source, analyser, recorder, chunks: [] };
-      setMic('on');
-    } catch (e) {
-      setMic('error');
-      setError(e instanceof Error ? e.message : 'Microphone permission failed.');
+  const requestMic = useCallback(async (): Promise<MicState> => {
+    const engine = getEngine();
+    setMic('requesting');
+    setMicMessage('');
+    getTracker().reset();
+    setTuner(UNRELIABLE_READING);
+    const state = await engine.requestMic();
+    setMic(state);
+    setMicMessage(engine.message);
+    if (state !== 'on') {
+      getTracker().reset();
+      setTuner(UNRELIABLE_READING);
     }
-  }, []);
+    return state;
+  }, [getEngine, getTracker]);
 
   const finish = useCallback(async () => {
     if (doneRef.current) return;
@@ -139,19 +146,7 @@ export default function App() {
     metronomeRef.current?.stop();
     metronomeRef.current = null;
 
-    const activeRecorder = audioRef.current?.recorder;
-    if (activeRecorder?.state === 'recording') {
-      await new Promise<void>((resolve) => {
-        activeRecorder.addEventListener(
-          'stop',
-          () => {
-            resolve();
-          },
-          { once: true },
-        );
-        activeRecorder.stop();
-      });
-    }
+    const audio = await engineRef.current?.stopRecording();
 
     const plan = planRef.current;
     const beatMs = plan?.beatMs ?? beatDurationMs(C_MAJOR_SCALE, tempo);
@@ -161,7 +156,10 @@ export default function App() {
       const onsetMs = onset === null ? null : onset - i * beatMs;
       return {
         target: spellingLabel(event.concert),
-        played: cents === null ? null : midiLabel(Math.round(event.concertMidi + cents / 100)),
+        played:
+          cents === null
+            ? null
+            : spellingLabel(midiToSpelling(Math.round(event.concertMidi + cents / 100))),
         cents: cents === null ? null : Math.round(cents),
         onsetMs: onsetMs === null ? null : Math.round(onsetMs),
         pitchStatus: cents === null ? 'red' : status(Math.abs(cents), 15, 35),
@@ -184,7 +182,7 @@ export default function App() {
       rhythmAvg: Math.round(rhythmDeviations.reduce((a, b) => a + b, 0) / noteCount),
       allGreen,
       notes: rows,
-      audio: audioBlob.current,
+      audio: audio ?? undefined,
     };
     await saveResult(result);
     setLast(result);
@@ -197,17 +195,19 @@ export default function App() {
 
   useEffect(() => {
     if (!running) return;
-    const audio = audioRef.current;
-    if (!audio) return;
-    const buffer = new Float32Array(audio.analyser.fftSize);
+    const engine = engineRef.current;
+    const ctx = engine?.context;
+    const analyser = engine?.analyser;
+    if (!ctx || !analyser) return;
+    const buffer = new Float32Array(analyser.fftSize);
+    const tracker = getTracker();
 
     const tick = () => {
       if (doneRef.current) return;
-      const currentAudio = audioRef.current;
       const plan = planRef.current;
-      if (!currentAudio || !plan) return;
+      if (!plan) return;
 
-      const elapsedMs = Math.max(0, (currentAudio.ctx.currentTime - originSecRef.current) * 1000);
+      const elapsedMs = Math.max(0, (ctx.currentTime - originSecRef.current) * 1000);
       const runner = runnerStateAt(plan, elapsedMs);
 
       if (runner.phase === 'done') {
@@ -230,21 +230,30 @@ export default function App() {
       setActive(idx);
       setCount(0);
 
-      const now = currentAudio.ctx.currentTime * 1000;
+      const now = ctx.currentTime * 1000;
       if (elapsedMs < plan.notesEndMs && now - lastAnalysis.current > 45) {
         lastAnalysis.current = now;
-        currentAudio.analyser.getFloatTimeDomainData(buffer);
-        const detected = detectPitch(buffer, currentAudio.ctx.sampleRate);
+        analyser.getFloatTimeDomainData(buffer);
+        const detected = detectPitch(buffer, ctx.sampleRate);
         if (detected) {
           const pitch = hzToPitch(detected.frequency);
-          setFrames({ ...pitch, clarity: detected.clarity, time: now });
+          setTuner(
+            tracker.update(
+              {
+                frequency: detected.frequency,
+                midi: pitch.midi,
+                clarity: detected.clarity,
+                time: now,
+              },
+              now,
+            ),
+          );
           const target = events[idx].concertMidi;
           noteSamples.current[idx].push((pitch.midi - target) * 100);
           if (!noteSeen.current[idx]) {
             noteSeen.current[idx] = true;
             noteOnsets.current[idx] = elapsedMs - plan.exerciseStartMs;
           }
-          lastDetected.current = now;
           if (
             restartOnMistake &&
             Math.abs(pitch.midi - target) > 1.6 &&
@@ -254,8 +263,8 @@ export default function App() {
               'Wrong note detected. Restart mode is enabled; finish this attempt and start again.',
             );
           }
-        } else if (now - lastDetected.current > 500) {
-          setFrames(null);
+        } else {
+          setTuner(tracker.update(null, now));
         }
       }
       raf.current = requestAnimationFrame(tick);
@@ -265,27 +274,36 @@ export default function App() {
     return () => {
       cancelAnimationFrame(raf.current);
     };
-  }, [finish, restartOnMistake, running]);
+  }, [finish, getTracker, restartOnMistake, running]);
 
   useEffect(() => {
     if (mic !== 'on' || running) return;
-    const audio = audioRef.current;
-    if (!audio) return;
-    const buffer = new Float32Array(audio.analyser.fftSize);
+    const engine = engineRef.current;
+    const ctx = engine?.context;
+    const analyser = engine?.analyser;
+    if (!ctx || !analyser) return;
+    const buffer = new Float32Array(analyser.fftSize);
+    const tracker = getTracker();
     let last = 0;
-    let lastSound = 0;
-    const tick = (now: number) => {
+    const tick = () => {
+      const now = ctx.currentTime * 1000;
       if (now - last > 45) {
         last = now;
-        audio.analyser.getFloatTimeDomainData(buffer);
-        const found = detectPitch(buffer, audio.ctx.sampleRate);
-        if (found) {
-          const pitch = hzToPitch(found.frequency);
-          setFrames({ ...pitch, clarity: found.clarity, time: now });
-          lastSound = now;
-        } else if (now - lastSound > 500) {
-          setFrames(null);
-        }
+        analyser.getFloatTimeDomainData(buffer);
+        const found = detectPitch(buffer, ctx.sampleRate);
+        setTuner(
+          found
+            ? tracker.update(
+                {
+                  frequency: found.frequency,
+                  midi: hzToPitch(found.frequency).midi,
+                  clarity: found.clarity,
+                  time: now,
+                },
+                now,
+              )
+            : tracker.update(null, now),
+        );
       }
       raf.current = requestAnimationFrame(tick);
     };
@@ -293,52 +311,54 @@ export default function App() {
     return () => {
       cancelAnimationFrame(raf.current);
     };
-  }, [mic, running]);
+  }, [getTracker, mic, running]);
 
   const start = async () => {
-    if (!audioRef.current) await enableMic();
-    const audio = audioRef.current;
-    if (!audio) return;
+    if (startPendingRef.current) return;
+    startPendingRef.current = true;
+    try {
+      const engine = getEngine();
+      if (engine.state !== 'on') {
+        const state = await requestMic();
+        if (state !== 'on') return;
+      }
+      const ctx = engine.context;
+      if (!ctx) return;
 
-    doneRef.current = false;
-    audioBlob.current = undefined;
-    noteSamples.current = events.map(() => []);
-    noteOnsets.current = events.map(() => null);
-    noteSeen.current = events.map(() => false);
+      doneRef.current = false;
+      noteSamples.current = events.map(() => []);
+      noteOnsets.current = events.map(() => null);
+      noteSeen.current = events.map(() => false);
 
-    const plan = buildRunnerPlan(C_MAJOR_SCALE, tempo);
-    const originSec = audio.ctx.currentTime + RUN_LEAD_SEC;
-    planRef.current = plan;
-    originSecRef.current = originSec;
+      const plan = buildRunnerPlan(C_MAJOR_SCALE, tempo);
+      const originSec = ctx.currentTime + RUN_LEAD_SEC;
+      planRef.current = plan;
+      originSecRef.current = originSec;
 
-    metronomeRef.current?.stop();
-    const metronome = new Metronome({
-      ctx: audio.ctx,
-      clicks: plan.clicks,
-      beatMs: plan.beatMs,
-      originSec,
-      enabled: metronomeOn,
-    });
-    metronomeRef.current = metronome;
-    metronome.start();
+      metronomeRef.current?.stop();
+      const metronome = new Metronome({
+        ctx,
+        clicks: plan.clicks,
+        beatMs: plan.beatMs,
+        originSec,
+        enabled: metronomeOn,
+      });
+      metronomeRef.current = metronome;
+      metronome.start();
 
-    setLast(null);
-    setError('');
-    setActive(-1);
-    setDebugIndex(-1);
-    setCount(plan.countInBeats);
-    phaseRef.current = 'countin';
-    setPhase('countin');
+      getTracker().reset();
+      setTuner(UNRELIABLE_READING);
+      setLast(null);
+      setError('');
+      setActive(-1);
+      setDebugIndex(-1);
+      setCount(plan.countInBeats);
+      phaseRef.current = 'countin';
+      setPhase('countin');
 
-    const recorder = audio.recorder;
-    if (recorder?.state === 'inactive') {
-      audio.chunks = [];
-      recorder.start();
-      recorder.onstop = () => {
-        audioBlob.current = new Blob(audioRef.current?.chunks ?? [], {
-          type: recorder.mimeType || 'audio/webm',
-        });
-      };
+      engine.startRecording();
+    } finally {
+      startPendingRef.current = false;
     }
   };
 
@@ -351,9 +371,8 @@ export default function App() {
     metronomeRef.current?.setEnabled(on);
   };
 
-  const writtenTuner = frames ? hzToPitch(frames.frequency * Math.pow(2, 2 / 12)) : null;
-  const display = written ? writtenTuner : frames ? hzToPitch(frames.frequency) : null;
-  const shownCents = display?.cents ?? 0;
+  const display = tunerDisplay(tuner, written ? 'written' : 'concert');
+  const micHelp = micHelpText(mic, micMessage);
 
   return (
     <main className="app-shell">
@@ -548,29 +567,42 @@ export default function App() {
                 <div className="eyebrow">LIVE INPUT</div>
                 <h3>Precision tuner</h3>
               </div>
-              <span className={`mic-status ${mic}`}>
-                {mic === 'on' ? '● LIVE' : mic === 'error' ? '● ERROR' : '○ OFF'}
-              </span>
+              <span className={`mic-status ${mic}`}>{MIC_STATUS_LABEL[mic]}</span>
             </div>
-            <div className="tuner-note">
-              <strong>{display?.note ?? '—'}</strong>
+            <div className={`tuner-note ${display.status}`}>
+              <strong>{display.note}</strong>
               <span>
-                {frames ? `${shownCents > 0 ? '+' : ''}${String(shownCents)} cents` : 'Play a note'}
+                {display.status === 'reliable'
+                  ? `${display.cents > 0 ? '+' : ''}${String(display.cents)} cents`
+                  : '—'}
               </span>
             </div>
-            <div className="needle-wrap">
+            <div
+              className={`tuner-indicator ${display.status === 'reliable' ? display.indicator : 'unreliable'}`}
+            >
+              {display.status === 'reliable'
+                ? display.indicator === 'in-tune'
+                  ? '● IN TUNE'
+                  : display.indicator === 'sharp'
+                    ? '▲ SHARP'
+                    : '▼ FLAT'
+                : 'LISTENING…'}
+            </div>
+            <div className={`needle-wrap ${display.status}`}>
               <div className="needle-track">
                 <span className="tick t1" />
                 <span className="tick t2" />
                 <span className="tick center" />
                 <span className="tick t4" />
                 <span className="tick t5" />
-                <div
-                  className="needle"
-                  style={{
-                    left: `${String(Math.max(3, Math.min(97, 50 + (shownCents / 50) * 45)))}%`,
-                  }}
-                />
+                {display.status === 'reliable' && (
+                  <div
+                    className="needle"
+                    style={{
+                      left: `${String(Math.max(3, Math.min(97, 50 + (display.cents / 50) * 45)))}%`,
+                    }}
+                  />
+                )}
               </div>
               <div className="needle-labels">
                 <span>−50</span>
@@ -578,21 +610,34 @@ export default function App() {
                 <span>+50</span>
               </div>
             </div>
-            <div className="frequency">
+            <div className={`frequency ${display.status}`}>
               <span>FREQUENCY</span>
-              <strong>{frames ? `${frames.frequency.toFixed(1)} Hz` : '— Hz'}</strong>
+              <strong>
+                {display.status === 'reliable' ? `${display.frequencyHz.toFixed(1)} Hz` : '— Hz'}
+              </strong>
             </div>
             <div className="tuner-foot">
-              A4 = 440 Hz <span>·</span> {written ? 'Written pitch view' : 'Concert pitch view'}
+              A4 = {String(C_MAJOR_SCALE.tuningHz)} Hz <span>·</span>{' '}
+              {written ? 'Written pitch view' : 'Concert pitch view'}
             </div>
+            {micHelp && (
+              <div className={`mic-help ${mic}`} role="alert">
+                <p>{micHelp}</p>
+              </div>
+            )}
             {mic !== 'on' && (
               <button
                 className="mic-btn"
                 onClick={() => {
-                  void enableMic();
+                  void requestMic();
                 }}
+                disabled={mic === 'requesting'}
               >
-                ENABLE MICROPHONE
+                {mic === 'requesting'
+                  ? 'REQUESTING…'
+                  : mic === 'off'
+                    ? 'ENABLE MICROPHONE'
+                    : 'TRY AGAIN'}
               </button>
             )}
           </div>
