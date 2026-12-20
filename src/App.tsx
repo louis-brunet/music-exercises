@@ -26,7 +26,7 @@ function Score({written,active,marks}:{written:boolean;active:number;marks:strin
 export default function App(){
  const [tempo,setTempo]=useState(100),[written,setWritten]=useState(true),[phase,setPhase]=useState<Phase>('idle'),[count,setCount]=useState(8),[active,setActive]=useState(-1),[frames,setFrames]=useState<PitchFrame|null>(null),[mic,setMic]=useState<'off'|'on'|'error'>('off'),[error,setError]=useState(''),[best,setBest]=useState<number|null>(null),[history,setHistory]=useState<Result[]>([]),[last,setLast]=useState<Result|null>(null),[restartOnMistake,setRestartOnMistake]=useState(false);
  const audioRef=useRef<{ctx:AudioContext;stream:MediaStream;source:MediaStreamAudioSourceNode;analyser:AnalyserNode;recorder:MediaRecorder|null;chunks:Blob[]}|null>(null);
- const raf=useRef<number>(0),startAt=useRef(0),phaseStart=useRef(0),noteSamples=useRef<number[][]>([]),noteOnsets=useRef<(number|null)[]>([]),noteSeen=useRef<boolean[]>([]),lastDetected=useRef(0),lastAnalysis=useRef(0),doneRef=useRef(false),audioBlob=useRef<Blob|undefined>();
+ const raf=useRef<number>(0),startAt=useRef(0),phaseStart=useRef(0),noteSamples=useRef<number[][]>([]),noteOnsets=useRef<(number|null)[]>([]),noteSeen=useRef<boolean[]>([]),lastDetected=useRef(0),lastAnalysis=useRef(0),doneRef=useRef(false),audioBlob=useRef<Blob|undefined>(undefined);
  const beatMs=60000/tempo;
  const load=useCallback(async()=>{const [b,h]=await Promise.all([getBest(),getResults()]);setBest(b);setHistory(h.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,8));},[]);
  useEffect(()=>{load();return()=>{cancelAnimationFrame(raf.current);audioRef.current?.stream.getTracks().forEach(t=>t.stop());audioRef.current?.ctx.close();};},[load]);
