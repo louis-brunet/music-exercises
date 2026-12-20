@@ -11,9 +11,40 @@ Durable state for the vertical-slice work. Updated by the orchestrator after eac
 
 ## Task 1 — Correct static score + shared exercise model
 
-**Status:** implementation in progress.
+**Status:** complete, awaiting user testing/acceptance. Not merged.
 **Branch:** `task/1-score-domain` (from `d475d54`).
-**Commits:** TBD.
+**Commits:**
+- `220ae0e` task 1: fix pre-existing build errors (`src/App.tsx`, `src/vite-env.d.ts`)
+- `970e483` task 1: add exercise domain model (`src/domain.ts`, `src/domain.test.ts`)
+- `e31b036` task 1: render 4/4 score from exercise events (`src/notation.tsx`, `src/App.tsx`, `src/style.css`)
+- `e6f9f59` task 1: add implementation log
+- `5bf50c1` task 1: clear debug active-note override when exercise starts (`src/App.tsx`)
+
+Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the branch from the graphify tooling during the session; not Task 1 work, left in place. `main` is still `d475d54`.
+
+**Files changed:** new `src/domain.ts`, `src/domain.test.ts`, `src/notation.tsx`, `src/vite-env.d.ts`; modified `src/App.tsx`, `src/style.css`; new `docs/spec/implementation-log.md`.
+
+**Verification (on `5bf50c1`):**
+- `npm test`: 2 files, 14 tests pass (8 new domain tests + 6 existing audio tests).
+- `npm run build`: passes, 0 TS errors (only Vite's >500 kB chunk warning, pre-existing due to VexFlow bundle).
+- `git diff --check`: clean.
+- Implementer + orchestrator checked in browser via `browse` (real Chrome): written mode has treble clef, 4/4, 4 measures with barlines, 15 notes + final quarter rest; concert mode shows B♭ major (2 flats), header switches; toggle keeps active/played counts; debug slider at index 7 gives 7 played, 1 current, 7 upcoming, current note inside viewport with real `scrollLeft`; concert→written toggle keeps state. Console clean.
+
+**Review:** fresh reviewer found one major: debug slider override not cleared on `start()` — fixed in `5bf50c1` and re-reviewed/approved. Remaining minor findings (non-blocking, deferred): renderer re-derives beat/rest math instead of `totalBeats`; `NoteEvent.duration` typed `'q'`-only; App still hardcodes `15`/`14` and `i * beatMs` (Task 2 rewrites timing); timing test covers only 100 BPM 4/4; `.vf-note--upcoming{opacity:1}` is a no-op class hook; `marks`/`STATUS` loosely typed as `string`.
+
+**Decisions taken:**
+- Both written (C major) and concert (B♭ major) spellings stored explicitly per event; `concertMidi` canonical, written spelling validated as +2 semitones in tests.
+- Final quarter rest fills the 16th beat (four complete 4/4 measures).
+- CSS class hooks `.vf-note--played/--current/--upcoming` plus inline VexFlow styles; status marks from a finished take remain for non-current notes.
+- Scroll uses real formatted note x (`getAbsoluteX`) scaled by SVG width; no fixed px-per-note guess.
+- Staff ink is light gray on the dark theme so clef/key/time/rest are visible; `.score-viewport svg text` font override repaired to `inherit` so VexFlow music font renders (fixes tofu glyphs).
+- `start()` clears the debug override so live highlight takes over.
+- Scratch files only in `/tmp/opencode`; no new dependencies; no Task 2+ behavior changed.
+
+**User feedback:** pending.
+
+**Open questions:**
+- None blocking. Minor items above can be cleaned up if desired; `15`/`14` timing constants are expected to be replaced in Task 2.
 
 ### Plan
 
