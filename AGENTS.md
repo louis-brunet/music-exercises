@@ -1,3 +1,7 @@
+## Development
+
+- Formatting is run on pre-commit automatically, no need to run it during implementation.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
