@@ -2,7 +2,7 @@ export type MicState = 'off' | 'requesting' | 'on' | 'denied' | 'unavailable' | 
 export type MicFailureState = Exclude<MicState, 'off' | 'requesting' | 'on'>;
 
 // Fixed pre-analysis gain; raise for distant/headset mics, lower if noise triggers detections.
-export const ANALYSIS_GAIN = 4.5;
+export const ANALYSIS_GAIN = 9.0;
 // Analyser window size; 4096 gives low notes more cycles than 2048.
 export const ANALYSER_FFT_SIZE = 4096;
 

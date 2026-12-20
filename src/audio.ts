@@ -1,11 +1,11 @@
 import { midiToSpelling, spellingLabel } from './domain';
 
 // Raise to accept noisier YIN frames; lower if room noise causes false notes.
-export const YIN_CMND_THRESHOLD = 0.35;
+export const YIN_CMND_THRESHOLD = 0.45;
 // Minimum YIN clarity; keep aligned with YIN_CMND_THRESHOLD (clarity = 1 - CMND).
-export const PITCH_CLARITY_THRESHOLD = 0.65;
+export const PITCH_CLARITY_THRESHOLD = 0.55;
 // RMS floor after ANALYSIS_GAIN; lower for quieter mics, raise to reject room noise.
-export const MIN_RMS = 0.0018;
+export const MIN_RMS = 0.001;
 export const MIN_PITCH_FREQUENCY_HZ = 130;
 export const MAX_PITCH_FREQUENCY_HZ = 1100;
 
