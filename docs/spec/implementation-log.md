@@ -271,3 +271,17 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 - A4 = 440 Hz is the fixed reference for v1 (`hzToPitch` accepts an optional override for tests/future config).
 - IN TUNE indicator uses ±5 cents; exercise scoring thresholds (15/35) are separate and untouched.
 - No new deps; no Task 4+ onset/evaluation changes; formatting handled by pre-commit hook per AGENTS.md.
+
+**User feedback round 2 (real trumpet):** mic denied detection + Try again worked well. Tuner works but is unstable — especially lower notes get displayed briefly then revert to "Listening…" while a note is clearly held (not systematic; sometimes holds). Also struggles unless the trumpet is held right up to the mic; headset mic at normal distance should pick up the trumpet. User agreed to fix most reviewer nit/minors too.
+
+**Fix (`3b91ee4`):**
+
+- Root causes: YIN CMND threshold 0.16 required clarity ≥ ~0.84 before the tracker's separate 0.8 gate; 300 ms stale timeout + no confidence refresh on octave-suppressed frames; `fftSize` 2048, RMS gate 0.008, and no pre-analysis gain for quiet set-back/headset mics.
+- `src/audio.ts`: YIN CMND threshold 0.3, shared `PITCH_CLARITY_THRESHOLD = 0.7`, exported frequency range 130–1100 Hz, RMS gate 0.003, loop-boundary fix.
+- `src/audioEngine.ts`: fixed 3× `GainNode` between source and analyser (raw stream still feeds MediaRecorder), `fftSize = 4096`, gain cleanup in dispose; `stopRecording()` handles `inactive` (null) and `paused`.
+- `src/tuner.ts`: clarity/frequency gates aligned with detector (no double stricter gate), stale timeout 600 ms, octave tolerance ±0.75 semitones (major 7th leap not delayed), stale-gap reset, confident octave-suppressed frames refresh confidence time, confirmed octave change resets window/candidate.
+- `src/App.tsx` / `src/style.css`: Start button disabled `REQUESTING MIC…` while requesting; tuner caption state-specific (`MIC OFF/DENIED/UNAVAILABLE/ERROR`, `REQUESTING MIC…`, `WAITING FOR SIGNAL`); needle green band aligned to ±5 cents (45.5–54.5%).
+- `src/domain.ts`: removed unused `writtenToConcertMidi`.
+- Tests: lower-register 165/233 Hz, harmonic-rich tones, quiet low-frequency acceptance, noise rejection; tracker intermittent frames / 600 ms stale boundary / octave confidence refresh / major-7th leap; audioEngine fakes for duplicate requests, graph/gain/fft setup, partial cleanup, permission rejection, dispose idempotency, dispose-while-pending, stopRecording edges. Total 65 tests.
+- Verification: `npm test` 65/65 pass, `npm run build` pass, `npm run lint` clean, `git diff --check` clean. `graphify update .` rebuilt (322 nodes, 503 edges).
+- Still manual: live trumpet/headset calibration; fixed 3× gain and 0.3 YIN threshold may need small real-device tuning for unusually quiet/noisy headsets. Pre-existing duplicated App load logic and save-time freeze left untouched.
