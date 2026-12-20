@@ -1,7 +1,10 @@
 export type MicState = 'off' | 'requesting' | 'on' | 'denied' | 'unavailable' | 'error';
 export type MicFailureState = Exclude<MicState, 'off' | 'requesting' | 'on'>;
 
-const ANALYSIS_GAIN = 3;
+// Fixed pre-analysis gain; raise for distant/headset mics, lower if noise triggers detections.
+export const ANALYSIS_GAIN = 4.5;
+// Analyser window size; 4096 gives low notes more cycles than 2048.
+export const ANALYSER_FFT_SIZE = 4096;
 
 interface AudioResources {
   ctx: AudioContext;
@@ -172,7 +175,7 @@ export class AudioEngine {
       const gain = ctx.createGain();
       gain.gain.value = ANALYSIS_GAIN;
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 4096;
+      analyser.fftSize = ANALYSER_FFT_SIZE;
       analyser.smoothingTimeConstant = 0;
       source.connect(gain);
       gain.connect(analyser);

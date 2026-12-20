@@ -116,15 +116,16 @@ describe('detectPitch', () => {
 
   it('accepts quiet low-frequency signals', () => {
     for (const hz of [165, 233]) {
-      const result = detectPitch(sine(hz, 48000, 4096, 0.005), 48000);
+      const result = detectPitch(sine(hz, 48000, 4096, 0.003), 48000);
       expect(result).not.toBeNull();
       if (!result) throw new Error('expected pitch detection result');
       expect(result.frequency).toBeCloseTo(hz, 0);
     }
   });
 
-  it('rejects white noise and noise-dominated low tones', () => {
+  it('rejects white noise and noise-dominated low tones with margin', () => {
     expect(detectPitch(noise(0.002), 48000)).toBeNull();
+    expect(detectPitch(noise(0.004), 48000)).toBeNull();
     expect(detectPitch(noise(0.05), 48000)).toBeNull();
     expect(detectPitch(mix(sine(165, 48000, 4096, 0.008), noise(0.02, 4096, 2)), 48000)).toBeNull();
   });

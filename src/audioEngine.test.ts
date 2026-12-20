@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AudioEngine, classifyMicError } from './audioEngine';
+import { ANALYSIS_GAIN, ANALYSER_FFT_SIZE, AudioEngine, classifyMicError } from './audioEngine';
 
 const namedError = (name: string) => Object.assign(new Error(name), { name });
 
@@ -184,10 +184,10 @@ describe('AudioEngine lifecycle', () => {
     expect(engine.analyser).not.toBeNull();
     expect(env.getUserMediaCalls()).toBe(1);
     expect(env.analysers).toHaveLength(1);
-    expect(env.analysers[0].fftSize).toBe(4096);
+    expect(env.analysers[0].fftSize).toBe(ANALYSER_FFT_SIZE);
     expect(env.analysers[0].smoothingTimeConstant).toBe(0);
     expect(env.gains).toHaveLength(1);
-    expect(env.gains[0].gain.value).toBe(3);
+    expect(env.gains[0].gain.value).toBe(ANALYSIS_GAIN);
     expect(env.connections).toEqual([
       { from: 'source', to: env.gains[0] },
       { from: 'gain', to: env.analysers[0] },

@@ -43,12 +43,18 @@ export type TunerDisplay =
       indicator: TunerIndicator;
     };
 
-const SMOOTHING_WINDOW = 5;
-const WINDOW_MAX_AGE_MS = 250;
-const STALE_TIMEOUT_MS = 600;
-const OCTAVE_JUMP_TOLERANCE_SEMITONES = 0.75;
-const OCTAVE_JUMP_CONFIRM_FRAMES = 3;
-const IN_TUNE_CENTS = 5;
+// Recent-frame median size; higher = smoother display, slower to follow note changes.
+export const SMOOTHING_WINDOW = 5;
+// Max sample age in the median window (ms); higher = smoother, slower to follow changes.
+export const WINDOW_MAX_AGE_MS = 250;
+// How long a held note survives dropouts before showing — (ms); higher = steadier, slower to clear.
+export const STALE_TIMEOUT_MS = 600;
+// Semitone slack around exact ±12/±24 for octave-glitch rejection; higher = broader suppression.
+export const OCTAVE_JUMP_TOLERANCE_SEMITONES = 0.75;
+// Consecutive octave-related frames before accepting a real octave change.
+export const OCTAVE_JUMP_CONFIRM_FRAMES = 3;
+// In-tune indicator/needle-zone width in cents; higher = more forgiving.
+export const IN_TUNE_CENTS = 5;
 
 interface SmoothingSample {
   frequencyHz: number;
