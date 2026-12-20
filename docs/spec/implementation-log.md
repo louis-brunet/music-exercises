@@ -838,6 +838,14 @@ The user cannot test with the trumpet right now and defers Task 5's manual test 
 - The interaction is DOM-level: covered by e2e + browser smoke, not unit tests (no DOM harness, consistent with the repo's rules).
 - `mouseenter`/`click` on SVG groups hit painted areas only (head/stem/flags) — good enough for "head or stem".
 
+**Implemented (`1d17b1c` + orchestrator follow-up):** marks memo and notation head-colouring reverted character-identical to the pre-Task 6 merged rule (gold current-note precedence included); rhythm dots + legend removed; `Score.onNotePick` attaches `mouseenter`/`click` to the 15 `.vf-note--current/--played/--upcoming` SVG groups in document order (reviewer verified against VexFlow 5's draw path: exactly one `<g>` per note, classes appear nowhere else, final rest excluded, class swaps never reorder); App `detailNote` state (reset on Start), `.note-detail` footer readout following the table's conventions with a hint when unpicked. e2e missing-notes spec pins hover-scrub, hover-persistence, and click-persistence (including pointer-off after click, added in the orchestrator follow-up alongside the stale-README fix — made directly by the orchestrator as a trivial docs/test tweak rather than another implementer round).
+
+**Verification:** `npm test` 152/152 unchanged; `npm run build` pass; `npm run lint` 0/0; `git diff --check` clean; `npm run e2e` **4/4** (orchestrator run on the commit and again after the follow-up); browse smoke (implementer): app loads clean, legend gone, readout absent pre-take, 15 listener targets present; the live hover/click path is covered by the e2e's real-Chromium fake-mic take (marks live in App state, so a seeded DB cannot produce them and browse cannot click Chrome's native mic prompt).
+
+**Review (fresh read-only reviewer): approve, no blockers/majors.** Merge rule and colouring verified character-identical to pre-Task 6; listener indexing structurally sound; effect deps complete; `detailNote` cannot go stale across takes (Start always precedes new marks). Recorded minors (not fixed): `detail.note` is unguarded if `last.notes[detailNote]` were ever undefined — unreachable today (15-row invariant), a guard would be dead code; drill-down is mouse-only (no keyboard/touch path) per plan scope; hovering during a run pre-populates the readout after finish (accepted per plan, reset on Start).
+
+**Status:** awaiting user trumpet validation of Tasks 5 + 6 together (scripts above); deferred calibration pass follows.
+
 ### Manual test script (user)
 
 1. `npm run dev`, grant mic, Written mode, tempo 100, Start: tuner live through count-in/trailing rest as before; take finishes into `EVALUATING…` then results.

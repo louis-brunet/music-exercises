@@ -7,7 +7,7 @@ A local-first trumpet practice app. The current slice contains:
 - 50–180 BPM tempo slider, one-bar (4-beat) count-in with configurable metronome, manual finish and automatic completion at the end of the final measure.
 - Live microphone tuner using `@audio/pitch-pyin` single-frame pYIN with confidence gating, smoothing and octave-jump suppression; A4 = 440 Hz.
 - Offline exercise analysis: raw mono PCM captured via AudioWorklet during the take, pYIN note detection in a Web Worker after finish, and custom assignment/evaluation with the agreed green/amber/red thresholds, missing/extra note handling, and an explicit latency-offset option (default 0). Pitch is scored as the median cents of each note's stable middle pYIN frames (attack and transition edges skipped).
-- Results screen: annotated score (note heads = pitch status, dots below the staff = rhythm status), note table with separate cents/onset/status columns, per-dimension green/amber/red KPI counts, personal-best eligibility badge, and a recent-sessions history.
+- Results screen: annotated score with one merged colour per note (green only when both dimensions are green); hover or click any note in the staff for its individual pitch and rhythm results, plus a note table with separate cents/onset/status columns, per-dimension green/amber/red KPI counts, personal-best eligibility badge, and a recent-sessions history.
 - IndexedDB storage for session results, personal bests and recorded audio blobs. A personal best requires every note green in both pitch and rhythm at a tempo higher than the existing best; quota-exceeded saves retry without the recording, and a clear-data action removes all local practice data.
 
 ## Run locally

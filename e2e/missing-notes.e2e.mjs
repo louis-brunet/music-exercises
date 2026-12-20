@@ -72,6 +72,8 @@ test('aligned missing-notes take reports missing rows, extras and persists the r
   await expect(page.locator('.note-detail')).toContainText('missing');
   await missingGroup.click();
   await expect(page.locator('.note-detail')).toContainText('missing');
+  await page.locator('.score-head').hover();
+  await expect(page.locator('.note-detail')).toContainText('missing');
 
   await page.reload();
   await expect(page.locator('.history-row')).toHaveCount(1);
