@@ -730,7 +730,15 @@ Current status at handoff: Tasks 1–4 accepted; Pre-Task 5 full pYIN adoption +
 
 **Review (fresh read-only reviewer):** no blockers; one major — the first scoop/tail-glide fixtures could not fail: a single contaminated edge is ≤25% of frames (skip is capped at a quarter per side) so the median absorbs it alone, and nothing in the suite discriminated the stable window (mutation `PITCH_EDGE_SKIP_MS = 0` kept 131/131 green). Fixed test-only in `81a63ae`: a both-edges-contaminated 400 ms fixture (10 edge frames +300¢ around 10 in-tune middle frames) that flips +300¢/red without the window; a +250 ms-late short-span fixture proving the window follows the detected note's own timeline (fails under an expected-slot-window mutation, as does the real-fixture D4 range test); direct constants pin. Both mutations were run and empirically caught, then reverted. Remaining recorded minors (non-blocking): matched-but-unmeasurable rows render `played '—'` + pitch `Missed` in the results table (degenerate input only; wording belongs to Task 6's results pass); `isPyinFrames` tolerates non-finite numbers (unreachable from the real worker, consistent with `isPyinNote`); debug line shows "missing" for matched-but-unmeasurable notes (same family).
 
-**Status:** awaiting user manual test/acceptance; Task 6 not started.
+**Status:** implemented, reviewed, committed; **manual trumpet validation deferred until after Task 6 by user decision** — see the deferral note below. Task 6 started on that basis.
+
+### Manual-test deferral (user decision, recorded 2026-12-20)
+
+The user cannot test with the trumpet right now and defers Task 5's manual test script until after Task 6, judging Task 6 independent enough to revisit Task 5 feedback later. Implications and known risks carried forward:
+
+- Real-microphone behaviour of the stable-window pitch scoring is **unverified by a human**. Coverage relied upon instead: 134 unit/fixture tests (including real-recording fixtures with tolerant-but-truthful intonation ranges), and e2e 4/4 (fake-mic real-browser path: worklet → worker → frames → evaluation → results).
+- Risks that only live playing can confirm: (a) pYIN frame-level cents vs the old note-median may feel slightly different on real takes (≤ 6¢ shift on fixtures, intended attack/scoop exclusion); (b) the 100 ms edge skip assumes real trumpet notes ≥ ~200 ms behave like the fixtures — very short/staccato real notes keep a smaller but non-empty window by design; (c) latency/rhythm-threshold calibration remains deferred (backlog below) and interacts with any subjective "feels harsher/looser" feedback; (d) degenerate-input minors (matched-but-unmeasurable rows showing `Missed` wording) are unobserved in real use.
+- When the user returns to it: run the manual test script in the Task 5 section above plus the Task 6 script; fold findings into the deferred calibration pass rather than re-opening Task 5 in isolation.
 
 ### Manual test script (user)
 
