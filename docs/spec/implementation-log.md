@@ -720,3 +720,24 @@ Current status at handoff: Tasks 1–4 accepted; Pre-Task 5 full pYIN adoption +
 - The stable window cannot empty for real pYIN notes (`minDuration` 0.1 s > 2×skip + 3 hops), so the insufficient-red path only fires on synthetic/degenerate input — still required by the task ("insufficient confident samples = missing/red").
 - Real-take cents shift slightly vs the Pre-Task 5 note-median (attack/scoop exclusion); fixture assertions tolerate this.
 - Calibration backlog (latency offset, 40/100 ms thresholds, tuner clarity gate) stays deferred; nothing here shifts timings silently.
+
+**Implemented (`ddc04c9` + review tests `81a63ae`):**
+
+- `analyzePcm` returns `{ notes, frames }`: both pYIN passes with canonical opts; frames are voiced track frames (`f0 > 0`, `{ timeSec, frequencyHz, clarity }`, no clarity gate). `performedNotes(notes, frames, startSec, exerciseStartSec)` attaches each note's own half-open-span frames (exercise-relative ms); frames outside every span are dropped. Worker/client protocol carries `frames` (validated); App `finish()` passes them through. `evaluateTake` scores `Math.round(median(per-frame cents))` over `[timeMs + skip, timeMs + durationMs − skip)`, `skip = min(PITCH_EDGE_SKIP_MS = 100, 0.25·durationMs)`; `< PITCH_MIN_STABLE_FRAMES = 3` stable frames → `cents: null`, `pitchStatus: 'red'` (no note-frequency fallback). Median convention is the house style from `tuner.ts` (`sorted[floor(n/2)]`, upper-middle for even counts). Rhythm/assignment/classifier/thresholds untouched; tuner, storage, e2e untouched.
+- Implementer deviation (accepted): the plan's "tongued > 1500 voiced frames" guess was wrong — real count 1429 (the ~1511 figure belongs to the slurred take); test asserts the truthful `> 1400` with a comment. Real-take cents moved ≤ 6¢ vs the old note-frequency median (e.g. tongued A4 −48 vs −50), all inside the README ranges.
+
+**Verification:** `npm test` 134/134 (10 files; 118 baseline + 16 new, ~1.8 s); `npm run build` pass (worklet + worker assets emit; only pre-existing VexFlow chunk warning); `npm run lint` 0/0; `git diff --check` clean; `graphify update .` rebuilt; `npm run e2e` 4/4 passed (~37.6 s, container libasound workaround) on the implementation commit — real browser path worklet → worker → frames → evaluation → results confirmed.
+
+**Review (fresh read-only reviewer):** no blockers; one major — the first scoop/tail-glide fixtures could not fail: a single contaminated edge is ≤25% of frames (skip is capped at a quarter per side) so the median absorbs it alone, and nothing in the suite discriminated the stable window (mutation `PITCH_EDGE_SKIP_MS = 0` kept 131/131 green). Fixed test-only in `81a63ae`: a both-edges-contaminated 400 ms fixture (10 edge frames +300¢ around 10 in-tune middle frames) that flips +300¢/red without the window; a +250 ms-late short-span fixture proving the window follows the detected note's own timeline (fails under an expected-slot-window mutation, as does the real-fixture D4 range test); direct constants pin. Both mutations were run and empirically caught, then reverted. Remaining recorded minors (non-blocking): matched-but-unmeasurable rows render `played '—'` + pitch `Missed` in the results table (degenerate input only; wording belongs to Task 6's results pass); `isPyinFrames` tolerates non-finite numbers (unreachable from the real worker, consistent with `isPyinNote`); debug line shows "missing" for matched-but-unmeasurable notes (same family).
+
+**Status:** awaiting user manual test/acceptance; Task 6 not started.
+
+### Manual test script (user)
+
+1. `npm run dev`, grant mic, Written mode, tempo 100, Start: tuner live through count-in/trailing rest as before; take finishes into `EVALUATING…` then results.
+2. Play an in-tune scale: pitch cents should cluster near 0 and stay green where intonation is genuinely good; compare a held note's cents with the live tuner — they should agree within a few cents.
+3. Deliberately play one note ~30¢ sharp and one ~30¢ flat: both orange; a note a semitone-ish off: red with the cents still shown (not "missing"), rhythm column independent of that note's pitch status.
+4. Slur the scale: note transitions/glide frames must not smear either note's cents (median over the stable middle) — slurred takes should score similarly to tongued ones at the same intonation.
+5. Skip a note entirely: its row is `missing`/`—`/red in both dimensions and stays in the 15-note count.
+6. Same take, different rhythm: play a note clearly late (>100 ms): its rhythm turns red/orange while its pitch status is unchanged — confirming pitch/rhythm independence end-to-end.
+7. Debug panel after a take: per-note cents/clarity lines unchanged in shape; `npm test` (134), `npm run build`, `npm run lint` all green.
