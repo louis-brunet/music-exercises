@@ -9,13 +9,13 @@ const NORMAL_FREQUENCY_HZ = 700;
 const ACCENT_GAIN = 0.5;
 const NORMAL_GAIN = 0.3;
 
-export type MetronomeConfig = {
+export interface MetronomeConfig {
   ctx: AudioContext;
   clicks: Click[];
   beatMs: number;
   originSec: number;
   enabled: boolean;
-};
+}
 
 export class Metronome {
   private readonly ctx: AudioContext;
@@ -41,7 +41,9 @@ export class Metronome {
     if (this.started || !this.master) return;
     this.started = true;
     this.tick();
-    this.timer = setInterval(() => this.tick(), LOOKAHEAD_INTERVAL_MS);
+    this.timer = setInterval(() => {
+      this.tick();
+    }, LOOKAHEAD_INTERVAL_MS);
   }
 
   setEnabled(on: boolean) {

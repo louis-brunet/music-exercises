@@ -10,11 +10,12 @@ import { getBest, getResults, saveResult } from './storage';
 import type { Result } from './storage';
 
 const RUN_LEAD_SEC = 0.06;
+const events = C_MAJOR_SCALE.events;
 
 const midiLabel = (midi: number) => {
   const pc = ((midi % 12) + 12) % 12;
   const octave = Math.floor(midi / 12) - 1;
-  return `${['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'][pc]}${octave}`;
+  return `${['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'][pc]}${String(octave)}`;
 };
 
 const status = (v: number, green: number, orange: number) =>
@@ -63,20 +64,19 @@ export default function App() {
   const doneRef = useRef(false);
   const audioBlob = useRef<Blob | undefined>(undefined);
 
-  const events = C_MAJOR_SCALE.events;
   const running = phase === 'countin' || phase === 'playing';
   const effectiveActive = debugIndex >= 0 ? debugIndex : active;
 
   const marks = useMemo(
     () =>
-      last?.notes.map(n =>
+      last?.notes.map((n) =>
         n.pitchStatus === 'green' && n.rhythmStatus === 'green'
           ? 'green'
           : n.pitchStatus === 'red' || n.rhythmStatus === 'red'
             ? 'red'
-            : 'orange'
+            : 'orange',
       ) ?? [],
-    [last]
+    [last],
   );
 
   const load = useCallback(async () => {
@@ -86,15 +86,21 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    load();
+    void (async () => {
+      const [storedBest, storedHistory] = await Promise.all([getBest(), getResults()]);
+      setBest(storedBest);
+      setHistory(storedHistory.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8));
+    })();
     return () => {
       cancelAnimationFrame(raf.current);
       metronomeRef.current?.stop();
       metronomeRef.current = null;
-      audioRef.current?.stream.getTracks().forEach(track => track.stop());
-      audioRef.current?.ctx.close();
+      audioRef.current?.stream.getTracks().forEach((track) => {
+        track.stop();
+      });
+      void audioRef.current?.ctx.close();
     };
-  }, [load]);
+  }, []);
 
   const enableMic = useCallback(async () => {
     try {
@@ -112,7 +118,7 @@ export default function App() {
       let recorder: MediaRecorder | null = null;
       try {
         recorder = new MediaRecorder(stream);
-        recorder.ondataavailable = event => {
+        recorder.ondataavailable = (event) => {
           if (event.data.size) audioRef.current?.chunks.push(event.data);
         };
       } catch {
@@ -135,8 +141,14 @@ export default function App() {
 
     const activeRecorder = audioRef.current?.recorder;
     if (activeRecorder?.state === 'recording') {
-      await new Promise<void>(resolve => {
-        activeRecorder.addEventListener('stop', () => resolve(), { once: true });
+      await new Promise<void>((resolve) => {
+        activeRecorder.addEventListener(
+          'stop',
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
         activeRecorder.stop();
       });
     }
@@ -156,11 +168,11 @@ export default function App() {
         rhythmStatus: onsetMs === null ? 'red' : status(Math.abs(onsetMs), 40, 100),
       };
     });
-    const pitchDeviations = rows.map(row => Math.abs(row.cents ?? 999));
-    const rhythmDeviations = rows.map(row => Math.abs(row.onsetMs ?? 999));
+    const pitchDeviations = rows.map((row) => Math.abs(row.cents ?? 999));
+    const rhythmDeviations = rows.map((row) => Math.abs(row.onsetMs ?? 999));
     const noteCount = events.length;
-    const pitchGreen = rows.filter(row => row.pitchStatus === 'green').length;
-    const rhythmGreen = rows.filter(row => row.rhythmStatus === 'green').length;
+    const pitchGreen = rows.filter((row) => row.pitchStatus === 'green').length;
+    const rhythmGreen = rows.filter((row) => row.rhythmStatus === 'green').length;
     const allGreen = pitchGreen === noteCount && rhythmGreen === noteCount;
     const result: Result = {
       id: crypto.randomUUID(),
@@ -238,7 +250,9 @@ export default function App() {
             Math.abs(pitch.midi - target) > 1.6 &&
             elapsedMs > plan.displayOnsetsMs[idx] + 100
           ) {
-            setError('Wrong note detected. Restart mode is enabled; finish this attempt and start again.');
+            setError(
+              'Wrong note detected. Restart mode is enabled; finish this attempt and start again.',
+            );
           }
         } else if (now - lastDetected.current > 500) {
           setFrames(null);
@@ -248,7 +262,9 @@ export default function App() {
     };
 
     raf.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf.current);
+    return () => {
+      cancelAnimationFrame(raf.current);
+    };
   }, [finish, restartOnMistake, running]);
 
   useEffect(() => {
@@ -274,7 +290,9 @@ export default function App() {
       raf.current = requestAnimationFrame(tick);
     };
     raf.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf.current);
+    return () => {
+      cancelAnimationFrame(raf.current);
+    };
   }, [mic, running]);
 
   const start = async () => {
@@ -313,7 +331,7 @@ export default function App() {
     setPhase('countin');
 
     const recorder = audio.recorder;
-    if (recorder && recorder.state === 'inactive') {
+    if (recorder?.state === 'inactive') {
       audio.chunks = [];
       recorder.start();
       recorder.onstop = () => {
@@ -366,7 +384,7 @@ export default function App() {
         </div>
         <div className="intro-stat">
           <span>PERSONAL BEST</span>
-          <strong>{best ? `${best} BPM` : '—'}</strong>
+          <strong>{best ? `${String(best)} BPM` : '—'}</strong>
           <small>{best ? 'All notes green' : 'Complete a perfect take to set'}</small>
         </div>
       </section>
@@ -398,7 +416,9 @@ export default function App() {
                 step="1"
                 value={tempo}
                 disabled={running}
-                onChange={event => setTempo(Number(event.target.value))}
+                onChange={(event) => {
+                  setTempo(Number(event.target.value));
+                }}
               />
               <div className="range-labels">
                 <span>50</span>
@@ -410,20 +430,26 @@ export default function App() {
               <div className="segmented">
                 <button
                   className={written ? 'selected' : ''}
-                  onClick={() => setWritten(true)}
+                  onClick={() => {
+                    setWritten(true);
+                  }}
                   disabled={running}
                 >
                   Written
                 </button>
                 <button
                   className={!written ? 'selected' : ''}
-                  onClick={() => setWritten(false)}
+                  onClick={() => {
+                    setWritten(false);
+                  }}
                   disabled={running}
                 >
                   Concert
                 </button>
               </div>
-              <small>{written ? 'B♭ trumpet · sounds a whole step lower' : 'Actual sounding pitch'}</small>
+              <small>
+                {written ? 'B♭ trumpet · sounds a whole step lower' : 'Actual sounding pitch'}
+              </small>
             </div>
             <div className="metronome-control">
               <span className="control-caption">CLICK TRACK</span>
@@ -431,7 +457,9 @@ export default function App() {
                 <input
                   type="checkbox"
                   checked={metronomeOn}
-                  onChange={event => toggleMetronome(event.target.checked)}
+                  onChange={(event) => {
+                    toggleMetronome(event.target.checked);
+                  }}
                 />
                 Metronome
               </label>
@@ -462,9 +490,17 @@ export default function App() {
               max={events.length - 1}
               step="1"
               value={debugIndex}
-              onChange={event => setDebugIndex(Number(event.target.value))}
+              onChange={(event) => {
+                setDebugIndex(Number(event.target.value));
+              }}
             />
-            <button onClick={() => setDebugIndex(-1)}>Clear</button>
+            <button
+              onClick={() => {
+                setDebugIndex(-1);
+              }}
+            >
+              Clear
+            </button>
           </div>
           <div className="score-footer">
             <span>
@@ -472,16 +508,21 @@ export default function App() {
             </span>
             <span>
               {phase === 'playing'
-                ? `${active + 1} / ${events.length}`
+                ? `${String(active + 1)} / ${String(events.length)}`
                 : phase === 'countin'
-                  ? `COUNT-IN · ${count}`
-                  : `${events.length} NOTES`}
+                  ? `COUNT-IN · ${String(count)}`
+                  : `${String(events.length)} NOTES`}
             </span>
           </div>
 
           <div className="action-row">
             {phase === 'idle' || phase === 'done' ? (
-              <button className="primary-btn" onClick={start}>
+              <button
+                className="primary-btn"
+                onClick={() => {
+                  void start();
+                }}
+              >
                 ▶ &nbsp; {phase === 'done' ? 'PRACTISE AGAIN' : 'START EXERCISE'}
               </button>
             ) : (
@@ -493,7 +534,7 @@ export default function App() {
               {phase === 'idle'
                 ? '1-bar count-in · Microphone required'
                 : phase === 'countin'
-                  ? `Get ready · ${count} beats`
+                  ? `Get ready · ${String(count)} beats`
                   : 'Listening · play the scale steadily'}
             </span>
           </div>
@@ -513,7 +554,9 @@ export default function App() {
             </div>
             <div className="tuner-note">
               <strong>{display?.note ?? '—'}</strong>
-              <span>{frames ? `${shownCents > 0 ? '+' : ''}${shownCents} cents` : 'Play a note'}</span>
+              <span>
+                {frames ? `${shownCents > 0 ? '+' : ''}${String(shownCents)} cents` : 'Play a note'}
+              </span>
             </div>
             <div className="needle-wrap">
               <div className="needle-track">
@@ -524,7 +567,9 @@ export default function App() {
                 <span className="tick t5" />
                 <div
                   className="needle"
-                  style={{ left: `${Math.max(3, Math.min(97, 50 + (shownCents / 50) * 45))}%` }}
+                  style={{
+                    left: `${String(Math.max(3, Math.min(97, 50 + (shownCents / 50) * 45)))}%`,
+                  }}
                 />
               </div>
               <div className="needle-labels">
@@ -541,7 +586,12 @@ export default function App() {
               A4 = 440 Hz <span>·</span> {written ? 'Written pitch view' : 'Concert pitch view'}
             </div>
             {mic !== 'on' && (
-              <button className="mic-btn" onClick={enableMic}>
+              <button
+                className="mic-btn"
+                onClick={() => {
+                  void enableMic();
+                }}
+              >
                 ENABLE MICROPHONE
               </button>
             )}
@@ -571,7 +621,9 @@ export default function App() {
               <input
                 type="checkbox"
                 checked={restartOnMistake}
-                onChange={event => setRestartOnMistake(event.target.checked)}
+                onChange={(event) => {
+                  setRestartOnMistake(event.target.checked);
+                }}
                 disabled={running}
               />{' '}
               Restart-on-mistake mode <small>Experimental · default continues</small>
@@ -602,7 +654,7 @@ export default function App() {
                 <small>/{events.length}</small>
               </strong>
               <div className="kpi-bar">
-                <i style={{ width: `${(last.pitchGreen / events.length) * 100}%` }} />
+                <i style={{ width: `${String((last.pitchGreen / events.length) * 100)}%` }} />
               </div>
             </div>
             <div className="kpi">
@@ -612,7 +664,7 @@ export default function App() {
                 <small>/{events.length}</small>
               </strong>
               <div className="kpi-bar">
-                <i style={{ width: `${(last.rhythmGreen / events.length) * 100}%` }} />
+                <i style={{ width: `${String((last.rhythmGreen / events.length) * 100)}%` }} />
               </div>
             </div>
             <div className="kpi">
@@ -645,9 +697,11 @@ export default function App() {
                 </b>
                 <span>{n.played ?? '—'}</span>
                 <span className={`status-text ${n.pitchStatus}`}>
-                  {n.cents === null ? 'Missed' : `${n.cents > 0 ? '+' : ''}${n.cents}¢`}
+                  {n.cents === null ? 'Missed' : `${n.cents > 0 ? '+' : ''}${String(n.cents)}¢`}
                 </span>
-                <span>{n.onsetMs === null ? '—' : `${n.onsetMs > 0 ? '+' : ''}${n.onsetMs} ms`}</span>
+                <span>
+                  {n.onsetMs === null ? '—' : `${n.onsetMs > 0 ? '+' : ''}${String(n.onsetMs)} ms`}
+                </span>
                 <span className={`status-text ${n.rhythmStatus}`}>{n.rhythmStatus}</span>
               </div>
             ))}
@@ -669,12 +723,16 @@ export default function App() {
           </p>
         ) : (
           <div className="history-list">
-            {history.map(h => (
+            {history.map((h) => (
               <div className="history-row" key={h.id}>
                 <span>{new Date(h.date).toLocaleDateString()}</span>
                 <b>{h.tempo} BPM</b>
-                <span>Pitch {h.pitchGreen}/{events.length}</span>
-                <span>Rhythm {h.rhythmGreen}/{events.length}</span>
+                <span>
+                  Pitch {h.pitchGreen}/{events.length}
+                </span>
+                <span>
+                  Rhythm {h.rhythmGreen}/{events.length}
+                </span>
                 <span className={h.allGreen ? 'status-text green' : 'status-text orange'}>
                   {h.allGreen ? 'Perfect' : 'In progress'}
                 </span>
@@ -685,7 +743,8 @@ export default function App() {
       </section>
 
       <footer>
-        BRASSLAB <span>·</span> LOCAL-FIRST PRACTICE TOOL <span>·</span> RECORDINGS AND RESULTS STAY IN YOUR BROWSER
+        BRASSLAB <span>·</span> LOCAL-FIRST PRACTICE TOOL <span>·</span> RECORDINGS AND RESULTS STAY
+        IN YOUR BROWSER
       </footer>
     </main>
   );

@@ -6,9 +6,12 @@ export type ActiveRunnerPhase = Exclude<RunnerPhase, 'idle'>;
 
 export const FINISH_TAIL_MS = 180;
 
-export type Click = { beat: number; accent: boolean };
+export interface Click {
+  beat: number;
+  accent: boolean;
+}
 
-export type RunnerPlan = {
+export interface RunnerPlan {
   beatMs: number;
   countInBeats: number;
   noteCount: number;
@@ -16,13 +19,13 @@ export type RunnerPlan = {
   displayOnsetsMs: number[];
   finishMs: number;
   clicks: Click[];
-};
+}
 
-export type RunnerState = {
+export interface RunnerState {
   phase: ActiveRunnerPhase;
   activeIndex: number;
   countInRemaining: number;
-};
+}
 
 export function buildRunnerPlan(exercise: Exercise, tempoBpm = exercise.tempoBpm): RunnerPlan {
   const beatMs = beatDurationMs(exercise, tempoBpm);
@@ -31,7 +34,7 @@ export function buildRunnerPlan(exercise: Exercise, tempoBpm = exercise.tempoBpm
   const lastEvent = exercise.events[exercise.events.length - 1];
   const finishMs = exerciseStartMs + (lastEvent.onsetBeats + 1) * beatMs + FINISH_TAIL_MS;
   const displayOnsetsMs = exercise.events.map(
-    event => exerciseStartMs + expectedOnsetMs(event, exercise, tempoBpm)
+    (event) => exerciseStartMs + expectedOnsetMs(event, exercise, tempoBpm),
   );
 
   const clicks: Click[] = [];
@@ -71,7 +74,7 @@ export function runnerStateAt(plan: RunnerPlan, elapsedMs: number): RunnerState 
       phase: 'playing',
       activeIndex: Math.min(
         plan.noteCount - 1,
-        Math.floor((elapsedMs - plan.exerciseStartMs) / plan.beatMs)
+        Math.floor((elapsedMs - plan.exerciseStartMs) / plan.beatMs),
       ),
       countInRemaining: 0,
     };

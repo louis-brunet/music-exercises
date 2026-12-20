@@ -22,13 +22,13 @@ class FakeAudioParam {
   }
 }
 
-type FakeGain = {
+interface FakeGain {
   gain: FakeAudioParam;
   connect: ReturnType<typeof vi.fn>;
   disconnect: ReturnType<typeof vi.fn>;
-};
+}
 
-type FakeOscillator = {
+interface FakeOscillator {
   type: string;
   frequency: FakeAudioParam;
   startedAt: number[];
@@ -36,7 +36,7 @@ type FakeOscillator = {
   connect: ReturnType<typeof vi.fn>;
   start: (time: number) => void;
   stop: (time: number) => void;
-};
+}
 
 const makeContext = () => {
   const gains: FakeGain[] = [];
@@ -86,27 +86,39 @@ describe('Metronome', () => {
   it('schedules clicks through the lookahead window on the audio clock with accents', () => {
     const { ctx, state, gains, oscillators } = makeContext();
     state.currentTime = 1;
-    const metronome = new Metronome({ ctx, clicks: CLICKS, beatMs: 600, originSec: 1, enabled: true });
+    const metronome = new Metronome({
+      ctx,
+      clicks: CLICKS,
+      beatMs: 600,
+      originSec: 1,
+      enabled: true,
+    });
 
     metronome.start();
-    expect(oscillators.map(osc => osc.startedAt[0])).toEqual([1]);
+    expect(oscillators.map((osc) => osc.startedAt[0])).toEqual([1]);
 
     state.currentTime = 1.55;
     vi.advanceTimersByTime(25);
-    expect(oscillators.map(osc => osc.startedAt[0])).toEqual([1, 1.6]);
+    expect(oscillators.map((osc) => osc.startedAt[0])).toEqual([1, 1.6]);
 
     state.currentTime = 3.31;
     vi.advanceTimersByTime(25);
-    expect(oscillators.map(osc => osc.startedAt[0])).toEqual([1, 1.6, 3.4]);
-    expect(oscillators.map(osc => osc.frequency.calls[0].value)).toEqual([1000, 700, 1000]);
-    expect(gains.slice(1).map(gain => gain.gain.calls[1].value)).toEqual([0.5, 0.3, 0.5]);
-    expect(oscillators.every(osc => osc.stoppedAt[0] === osc.startedAt[0] + 0.06)).toBe(true);
+    expect(oscillators.map((osc) => osc.startedAt[0])).toEqual([1, 1.6, 3.4]);
+    expect(oscillators.map((osc) => osc.frequency.calls[0].value)).toEqual([1000, 700, 1000]);
+    expect(gains.slice(1).map((gain) => gain.gain.calls[1].value)).toEqual([0.5, 0.3, 0.5]);
+    expect(oscillators.every((osc) => osc.stoppedAt[0] === osc.startedAt[0] + 0.06)).toBe(true);
     metronome.stop();
   });
 
   it('toggles the master gain immediately without stopping the scheduler', () => {
     const { ctx, state, gains } = makeContext();
-    const metronome = new Metronome({ ctx, clicks: CLICKS, beatMs: 600, originSec: 1, enabled: false });
+    const metronome = new Metronome({
+      ctx,
+      clicks: CLICKS,
+      beatMs: 600,
+      originSec: 1,
+      enabled: false,
+    });
     expect(gains[0].gain.value).toBe(0);
 
     state.currentTime = 2;
@@ -123,7 +135,13 @@ describe('Metronome', () => {
 
   it('is idempotent on start and stop', () => {
     const { ctx, gains } = makeContext();
-    const metronome = new Metronome({ ctx, clicks: CLICKS, beatMs: 600, originSec: 1, enabled: true });
+    const metronome = new Metronome({
+      ctx,
+      clicks: CLICKS,
+      beatMs: 600,
+      originSec: 1,
+      enabled: true,
+    });
     metronome.start();
     metronome.start();
     expect(vi.getTimerCount()).toBe(1);
@@ -135,7 +153,13 @@ describe('Metronome', () => {
 
   it('can be stopped safely before starting', () => {
     const { ctx, gains } = makeContext();
-    const metronome = new Metronome({ ctx, clicks: CLICKS, beatMs: 600, originSec: 1, enabled: true });
+    const metronome = new Metronome({
+      ctx,
+      clicks: CLICKS,
+      beatMs: 600,
+      originSec: 1,
+      enabled: true,
+    });
     expect(() => {
       metronome.stop();
       metronome.stop();

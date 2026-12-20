@@ -1,15 +1,19 @@
 export type Letter = 'C' | 'D' | 'E' | 'F' | 'G' | 'A' | 'B';
-export type Spelling = { letter: Letter; accidental: -1 | 0 | 1; octave: number };
-export type NoteEvent = {
+export interface Spelling {
+  letter: Letter;
+  accidental: -1 | 0 | 1;
+  octave: number;
+}
+export interface NoteEvent {
   index: number;
   concertMidi: number;
   written: Spelling;
   concert: Spelling;
   duration: 'q';
   onsetBeats: number;
-};
+}
 export type NotationMode = 'written' | 'concert';
-export type Exercise = {
+export interface Exercise {
   id: string;
   name: string;
   tempoBpm: number;
@@ -17,7 +21,7 @@ export type Exercise = {
   tuningHz: number;
   events: NoteEvent[];
   trailingRestBeats: number;
-};
+}
 
 const SEMITONES: Record<Letter, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 
@@ -25,28 +29,37 @@ export const spellingToMidi = ({ letter, accidental, octave }: Spelling) =>
   (octave + 1) * 12 + SEMITONES[letter] + accidental;
 
 export const spellingToVexKey = ({ letter, accidental, octave }: Spelling) =>
-  `${letter.toLowerCase()}${accidental < 0 ? 'b' : accidental > 0 ? '#' : ''}/${octave}`;
+  `${letter.toLowerCase()}${accidental < 0 ? 'b' : accidental > 0 ? '#' : ''}/${String(octave)}`;
 
 export const spellingLabel = ({ letter, accidental, octave }: Spelling) =>
-  `${letter}${accidental < 0 ? '♭' : accidental > 0 ? '♯' : ''}${octave}`;
+  `${letter}${accidental < 0 ? '♭' : accidental > 0 ? '♯' : ''}${String(octave)}`;
 
 export const displaySpelling = (event: NoteEvent, mode: NotationMode) => event[mode];
 
 export const beatDurationMs = (exercise: Exercise, tempoBpm = exercise.tempoBpm) =>
   (60000 / tempoBpm) * (4 / exercise.timeSignature.beatValue);
 
-export const expectedOnsetMs = (event: NoteEvent, exercise: Exercise, tempoBpm = exercise.tempoBpm) =>
-  event.onsetBeats * beatDurationMs(exercise, tempoBpm);
+export const expectedOnsetMs = (
+  event: NoteEvent,
+  exercise: Exercise,
+  tempoBpm = exercise.tempoBpm,
+) => event.onsetBeats * beatDurationMs(exercise, tempoBpm);
 
 export const totalBeats = (exercise: Exercise) =>
-  exercise.events.reduce((end, e) => Math.max(end, e.onsetBeats + 1), 0) + exercise.trailingRestBeats;
+  exercise.events.reduce((end, e) => Math.max(end, e.onsetBeats + 1), 0) +
+  exercise.trailingRestBeats;
 
 const spelling = (letter: Letter, accidental: -1 | 0 | 1, octave: number): Spelling => ({
   letter,
   accidental,
   octave,
 });
-const event = (index: number, concertMidi: number, written: Spelling, concert: Spelling): NoteEvent => ({
+const event = (
+  index: number,
+  concertMidi: number,
+  written: Spelling,
+  concert: Spelling,
+): NoteEvent => ({
   index,
   concertMidi,
   written,

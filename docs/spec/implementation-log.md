@@ -21,6 +21,7 @@ Durable state for the vertical-slice work. Updated by the orchestrator after eac
 **Status:** accepted by user and merged into `main` at `28dde12` (`--no-ff`); branch `task/1-score-domain` deleted.
 **Branch:** `task/1-score-domain` (from `d475d54`).
 **Commits:**
+
 - `220ae0e` task 1: fix pre-existing build errors (`src/App.tsx`, `src/vite-env.d.ts`)
 - `970e483` task 1: add exercise domain model (`src/domain.ts`, `src/domain.test.ts`)
 - `e31b036` task 1: render 4/4 score from exercise events (`src/notation.tsx`, `src/App.tsx`, `src/style.css`)
@@ -32,6 +33,7 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 **Files changed:** new `src/domain.ts`, `src/domain.test.ts`, `src/notation.tsx`, `src/vite-env.d.ts`; modified `src/App.tsx`, `src/style.css`; new `docs/spec/implementation-log.md`.
 
 **Verification (on `5bf50c1`):**
+
 - `npm test`: 2 files, 14 tests pass (8 new domain tests + 6 existing audio tests).
 - `npm run build`: passes, 0 TS errors (only Vite's >500 kB chunk warning, pre-existing due to VexFlow bundle).
 - `git diff --check`: clean.
@@ -40,6 +42,7 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 **Review:** fresh reviewer found one major: debug slider override not cleared on `start()` — fixed in `5bf50c1` and re-reviewed/approved. Remaining minor findings (non-blocking, deferred): renderer re-derives beat/rest math instead of `totalBeats`; `NoteEvent.duration` typed `'q'`-only; App still hardcodes `15`/`14` and `i * beatMs` (Task 2 rewrites timing); timing test covers only 100 BPM 4/4; `.vf-note--upcoming{opacity:1}` is a no-op class hook; `marks`/`STATUS` loosely typed as `string`.
 
 **Decisions taken:**
+
 - Both written (C major) and concert (B♭ major) spellings stored explicitly per event; `concertMidi` canonical, written spelling validated as +2 semitones in tests.
 - Final quarter rest fills the 16th beat (four complete 4/4 measures).
 - CSS class hooks `.vf-note--played/--current/--upcoming` plus inline VexFlow styles; status marks from a finished take remain for non-current notes.
@@ -51,6 +54,7 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 **User feedback:** accepted after browser check — staff rendering, concert-mode spelling, and highlight/scroll confirmed working; debug slider resets to "—" on Start as intended.
 
 **Open questions:**
+
 - None blocking. Minor items above can be cleaned up if desired; `15`/`14` timing constants are expected to be replaced in Task 2.
 - Task 2 not started; awaiting user go-ahead.
 

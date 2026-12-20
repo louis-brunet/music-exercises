@@ -55,11 +55,11 @@ A B-flat trumpet sounds a major second below its written pitch.
 For example:
 
 | Written pitch | Concert pitch |
-|---|---|
-| C4 | B-flat3 |
-| D4 | C4 |
-| A4 | G4 |
-| C5 | B-flat4 |
+| ------------- | ------------- |
+| C4            | B-flat3       |
+| D4            | C4            |
+| A4            | G4            |
+| C5            | B-flat4       |
 
 The exercise's underlying musical data should represent actual sounding pitches independently of the notation display.
 
@@ -303,11 +303,11 @@ Pitch deviation is expressed in cents.
 
 Use the absolute deviation for scoring:
 
-| Absolute deviation | Classification |
-|---|---|
-| ≤ 15 cents | Green — accurate |
+| Absolute deviation  | Classification                    |
+| ------------------- | --------------------------------- |
+| ≤ 15 cents          | Green — accurate                  |
 | > 15 and ≤ 35 cents | Orange — acceptable but imperfect |
-| > 35 cents | Red — inaccurate |
+| > 35 cents          | Red — inaccurate                  |
 
 The evaluation should use a stable portion of the note rather than relying exclusively on the initial attack.
 
@@ -323,11 +323,11 @@ Rhythmic deviation is measured in milliseconds.
 
 Use the absolute onset deviation:
 
-| Absolute deviation | Classification |
-|---|---|
-| ≤ 40 ms | Green — accurate |
-| > 40 and ≤ 100 ms | Orange — acceptable but imperfect |
-| > 100 ms | Red — inaccurate |
+| Absolute deviation | Classification                    |
+| ------------------ | --------------------------------- |
+| ≤ 40 ms            | Green — accurate                  |
+| > 40 and ≤ 100 ms  | Orange — acceptable but imperfect |
+| > 100 ms           | Red — inaccurate                  |
 
 Rhythm evaluation must use detected note onsets, not continuous pitch samples.
 

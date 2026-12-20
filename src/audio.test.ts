@@ -1,5 +1,5 @@
-import {describe, expect, it} from 'vitest';
-import {detectPitch, hzToPitch} from './audio';
+import { describe, expect, it } from 'vitest';
+import { detectPitch, hzToPitch } from './audio';
 
 const sine = (hz: number, sampleRate = 48000, size = 2048, amplitude = 0.5) => {
   const buf = new Float32Array(size);
@@ -29,14 +29,16 @@ describe('detectPitch', () => {
   it('detects a 440 Hz sine wave', () => {
     const result = detectPitch(sine(440), 48000);
     expect(result).not.toBeNull();
-    expect(result!.frequency).toBeCloseTo(440, 0);
-    expect(result!.clarity).toBeGreaterThan(0.7);
+    if (!result) throw new Error('expected pitch detection result');
+    expect(result.frequency).toBeCloseTo(440, 0);
+    expect(result.clarity).toBeGreaterThan(0.7);
   });
 
   it('detects a 261.63 Hz sine wave', () => {
     const result = detectPitch(sine(261.6256), 48000);
     expect(result).not.toBeNull();
-    expect(result!.frequency).toBeCloseTo(261.63, 0);
+    if (!result) throw new Error('expected pitch detection result');
+    expect(result.frequency).toBeCloseTo(261.63, 0);
   });
 
   it('rejects silence and very quiet input', () => {

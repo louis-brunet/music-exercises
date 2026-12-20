@@ -1,42 +1,89 @@
-import {describe, expect, it} from 'vitest';
-import {C_MAJOR_SCALE, beatDurationMs, displaySpelling, expectedOnsetMs, spellingLabel, spellingToMidi, spellingToVexKey, totalBeats} from './domain';
+import { describe, expect, it } from 'vitest';
+import {
+  C_MAJOR_SCALE,
+  beatDurationMs,
+  displaySpelling,
+  expectedOnsetMs,
+  spellingLabel,
+  spellingToMidi,
+  spellingToVexKey,
+  totalBeats,
+} from './domain';
 
-const WRITTEN_LETTERS = ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5', 'B4', 'A4', 'G4', 'F4', 'E4', 'D4', 'C4'];
-const CONCERT_LABELS = ['B♭3', 'C4', 'D4', 'E♭4', 'F4', 'G4', 'A4', 'B♭4', 'A4', 'G4', 'F4', 'E♭4', 'D4', 'C4', 'B♭3'];
+const WRITTEN_LETTERS = [
+  'C4',
+  'D4',
+  'E4',
+  'F4',
+  'G4',
+  'A4',
+  'B4',
+  'C5',
+  'B4',
+  'A4',
+  'G4',
+  'F4',
+  'E4',
+  'D4',
+  'C4',
+];
+const CONCERT_LABELS = [
+  'B♭3',
+  'C4',
+  'D4',
+  'E♭4',
+  'F4',
+  'G4',
+  'A4',
+  'B♭4',
+  'A4',
+  'G4',
+  'F4',
+  'E♭4',
+  'D4',
+  'C4',
+  'B♭3',
+];
 const CONCERT_MIDI = [58, 60, 62, 63, 65, 67, 69, 70, 69, 67, 65, 63, 62, 60, 58];
 
 describe('C_MAJOR_SCALE', () => {
   it('has 15 quarter-note events ascending then descending', () => {
-    const {events} = C_MAJOR_SCALE;
+    const { events } = C_MAJOR_SCALE;
     expect(events).toHaveLength(15);
-    expect(events.map(e => e.index)).toEqual([...Array(15).keys()]);
-    expect(events.map(e => e.onsetBeats)).toEqual([...Array(15).keys()]);
-    expect(events.every(e => e.duration === 'q')).toBe(true);
-    const midis = events.map(e => e.concertMidi);
+    expect(events.map((e) => e.index)).toEqual([...Array(15).keys()]);
+    expect(events.map((e) => e.onsetBeats)).toEqual([...Array(15).keys()]);
+    expect(events.every((e) => (e.duration as string) === 'q')).toBe(true);
+    const midis = events.map((e) => e.concertMidi);
     expect(midis.slice(0, 8)).toEqual([...midis.slice(0, 8)].sort((a, b) => a - b));
     expect(midis.slice(7)).toEqual([...midis.slice(7)].sort((a, b) => b - a));
   });
 
   it('uses the exact concert MIDI sequence', () => {
-    expect(C_MAJOR_SCALE.events.map(e => e.concertMidi)).toEqual(CONCERT_MIDI);
+    expect(C_MAJOR_SCALE.events.map((e) => e.concertMidi)).toEqual(CONCERT_MIDI);
   });
 
   it('stores explicit written C major spellings', () => {
-    expect(C_MAJOR_SCALE.events.map(e => spellingLabel(e.written))).toEqual(WRITTEN_LETTERS);
-    expect(C_MAJOR_SCALE.events.every(e => e.written.accidental === 0)).toBe(true);
-    const octaves = C_MAJOR_SCALE.events.map(e => e.written.octave);
+    expect(C_MAJOR_SCALE.events.map((e) => spellingLabel(e.written))).toEqual(WRITTEN_LETTERS);
+    expect(C_MAJOR_SCALE.events.every((e) => e.written.accidental === 0)).toBe(true);
+    const octaves = C_MAJOR_SCALE.events.map((e) => e.written.octave);
     expect(octaves.slice(0, 8)).toEqual([4, 4, 4, 4, 4, 4, 4, 5]);
     expect(octaves.slice(7)).toEqual([5, 4, 4, 4, 4, 4, 4, 4]);
   });
 
   it('stores explicit concert B-flat major spellings, never sharps', () => {
-    expect(C_MAJOR_SCALE.events.map(e => spellingLabel(e.concert))).toEqual(CONCERT_LABELS);
+    expect(C_MAJOR_SCALE.events.map((e) => spellingLabel(e.concert))).toEqual(CONCERT_LABELS);
     for (const event of C_MAJOR_SCALE.events) {
       expect(event.concert.accidental).not.toBe(1);
-      expect([spellingLabel(event.written), spellingLabel(event.concert)].some(l => l.startsWith('A♯') || l.startsWith('D♯'))).toBe(false);
+      expect(
+        [spellingLabel(event.written), spellingLabel(event.concert)].some(
+          (l) => l.startsWith('A♯') || l.startsWith('D♯'),
+        ),
+      ).toBe(false);
     }
-    const flats = C_MAJOR_SCALE.events.filter(e => e.concert.accidental === -1).map(e => e.concert.letter);
-    expect(flats.every(l => l === 'B' || l === 'E')).toBe(true);
+    const flats = C_MAJOR_SCALE.events
+      .filter((e) => e.concert.accidental === -1)
+      .map((e) => e.concert.letter);
+    expect(flats.every((l) => l === 'B' || l === 'E')).toBe(true);
     expect(flats.length).toBeGreaterThan(0);
   });
 
@@ -49,7 +96,9 @@ describe('C_MAJOR_SCALE', () => {
 
   it('computes expected onsets at 100 BPM and 16 total beats', () => {
     expect(beatDurationMs(C_MAJOR_SCALE)).toBe(600);
-    expect(C_MAJOR_SCALE.events.map(e => expectedOnsetMs(e, C_MAJOR_SCALE))).toEqual([...Array(15).keys()].map(i => i * 600));
+    expect(C_MAJOR_SCALE.events.map((e) => expectedOnsetMs(e, C_MAJOR_SCALE))).toEqual(
+      [...Array(15).keys()].map((i) => i * 600),
+    );
     expect(totalBeats(C_MAJOR_SCALE)).toBe(16);
   });
 
@@ -61,11 +110,11 @@ describe('C_MAJOR_SCALE', () => {
 
 describe('spelling helpers', () => {
   it('converts spellings to VexFlow keys and labels', () => {
-    expect(spellingToVexKey({letter: 'B', accidental: -1, octave: 3})).toBe('bb/3');
-    expect(spellingToVexKey({letter: 'E', accidental: -1, octave: 4})).toBe('eb/4');
-    expect(spellingToVexKey({letter: 'C', accidental: 0, octave: 5})).toBe('c/5');
-    expect(spellingLabel({letter: 'B', accidental: -1, octave: 3})).toBe('B♭3');
-    expect(spellingToMidi({letter: 'C', accidental: 0, octave: 4})).toBe(60);
+    expect(spellingToVexKey({ letter: 'B', accidental: -1, octave: 3 })).toBe('bb/3');
+    expect(spellingToVexKey({ letter: 'E', accidental: -1, octave: 4 })).toBe('eb/4');
+    expect(spellingToVexKey({ letter: 'C', accidental: 0, octave: 5 })).toBe('c/5');
+    expect(spellingLabel({ letter: 'B', accidental: -1, octave: 3 })).toBe('B♭3');
+    expect(spellingToMidi({ letter: 'C', accidental: 0, octave: 4 })).toBe(60);
   });
 
   it('displaySpelling returns the stored spelling object and does not mutate the exercise', () => {

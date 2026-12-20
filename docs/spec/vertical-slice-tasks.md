@@ -38,14 +38,14 @@ These issues cross module boundaries, so fixing them one by one in the current c
 
 ## 3. Overview
 
-| # | Task | What you can test | Size | Depends on |
-|---|---|---|---|---|
-| 1 | Correct static score + shared exercise model | 15 notes, spelling, written/concert toggle, highlight | M | — |
-| 2 | Metronome, count-in, exercise clock, score progression | Clicks, 1-bar count-in, moving highlight, finish | M | 1 |
-| 3 | Live tuner | Mic, pitch, cents, written/concert display, confidence | L | — |
-| 4 | Rhythm capture + evaluation | Early/late/missing notes, onset ms, green/orange/red | L | 2, 3 |
-| 5 | Pitch capture + evaluation | In-tune/sharp/flat/wrong/silent, cents, independent status | M | 3, 4 |
-| 6 | Results, personal best, local history | Annotated score, KPIs, PB, reload, clear data | M | 4, 5 |
+| #   | Task                                                   | What you can test                                          | Size | Depends on |
+| --- | ------------------------------------------------------ | ---------------------------------------------------------- | ---- | ---------- |
+| 1   | Correct static score + shared exercise model           | 15 notes, spelling, written/concert toggle, highlight      | M    | —          |
+| 2   | Metronome, count-in, exercise clock, score progression | Clicks, 1-bar count-in, moving highlight, finish           | M    | 1          |
+| 3   | Live tuner                                             | Mic, pitch, cents, written/concert display, confidence     | L    | —          |
+| 4   | Rhythm capture + evaluation                            | Early/late/missing notes, onset ms, green/orange/red       | L    | 2, 3       |
+| 5   | Pitch capture + evaluation                             | In-tune/sharp/flat/wrong/silent, cents, independent status | M    | 3, 4       |
+| 6   | Results, personal best, local history                  | Annotated score, KPIs, PB, reload, clear data              | M    | 4, 5       |
 
 Tasks 1 and 3 are independent. Swap them if attacking the riskiest audio work first is preferred; otherwise keep the order above.
 
@@ -246,19 +246,19 @@ If this task grows, split it into 6a (results + PB) and 6b (persistence + histor
 
 ## 6. Product decisions
 
-| Topic | Decision for v1 | Rationale | Revisit when |
-|---|---|---|---|
-| Score progression | Tempo-driven | Matches the metronome and “continue on mistake” default | Onset-adaptive mode is designed |
-| Count-in | One bar (4 beats in 4/4), synchronised with tempo | Shorter wait before playing; one bar is enough to feel the pulse | Longer lead-in is requested |
-| Metronome audio | On by default, configurable on/off; click every count-in and exercise beat, accent beat 1 | Some users practise silently or record; default matches POC intent | Per-beat mute or volume control is requested |
-| Missing note | Half-beat grace after expected onset, then missing | Avoids stealing the next note's slot | Real trumpet timing data is collected |
-| Pitch sampling | Skip attack, median of middle 50% | Robust to vibrato and unstable attacks | Short notes or different exercises are added |
-| Rhythm reference | Count-in clock | Simple and deterministic | Latency calibration is added |
-| Input latency | Measure and expose; optional calibration offset | 40 ms green threshold is tight with real hardware | Calibration flow is built |
-| Extra notes | Flag in results; do not affect PB in v1 | Avoids penalising grace notes and accidental sounds | Extra-note detection is refined |
-| Recording | On by default, optional, quota-safe; no playback UI yet | Satisfies local recording without blocking storage | Playback/review is scheduled |
-| Restart-on-mistake | Deferred; hide the experimental toggle | Current implementation is incomplete | Runner supports passage reset |
-| Responsive design | Desktop only for v1 | Focus on the practice loop | Mobile becomes a near-term goal |
+| Topic              | Decision for v1                                                                           | Rationale                                                          | Revisit when                                 |
+| ------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------- |
+| Score progression  | Tempo-driven                                                                              | Matches the metronome and “continue on mistake” default            | Onset-adaptive mode is designed              |
+| Count-in           | One bar (4 beats in 4/4), synchronised with tempo                                         | Shorter wait before playing; one bar is enough to feel the pulse   | Longer lead-in is requested                  |
+| Metronome audio    | On by default, configurable on/off; click every count-in and exercise beat, accent beat 1 | Some users practise silently or record; default matches POC intent | Per-beat mute or volume control is requested |
+| Missing note       | Half-beat grace after expected onset, then missing                                        | Avoids stealing the next note's slot                               | Real trumpet timing data is collected        |
+| Pitch sampling     | Skip attack, median of middle 50%                                                         | Robust to vibrato and unstable attacks                             | Short notes or different exercises are added |
+| Rhythm reference   | Count-in clock                                                                            | Simple and deterministic                                           | Latency calibration is added                 |
+| Input latency      | Measure and expose; optional calibration offset                                           | 40 ms green threshold is tight with real hardware                  | Calibration flow is built                    |
+| Extra notes        | Flag in results; do not affect PB in v1                                                   | Avoids penalising grace notes and accidental sounds                | Extra-note detection is refined              |
+| Recording          | On by default, optional, quota-safe; no playback UI yet                                   | Satisfies local recording without blocking storage                 | Playback/review is scheduled                 |
+| Restart-on-mistake | Deferred; hide the experimental toggle                                                    | Current implementation is incomplete                               | Runner supports passage reset                |
+| Responsive design  | Desktop only for v1                                                                       | Focus on the practice loop                                         | Mobile becomes a near-term goal              |
 
 ---
 

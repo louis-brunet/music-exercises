@@ -26,14 +26,16 @@ describe('buildRunnerPlan', () => {
   it('schedules clicks on every count-in and note beat with accents on beat 1 of each bar', () => {
     const plan = buildRunnerPlan(C_MAJOR_SCALE, 100);
     expect(plan.clicks).toHaveLength(4 + 15);
-    expect(plan.clicks.map(click => click.beat)).toEqual([...Array(19).keys()]);
-    expect(plan.clicks.some(click => click.beat === 19)).toBe(false);
-    expect(plan.clicks.filter(click => click.accent).map(click => click.beat)).toEqual([0, 4, 8, 12, 16]);
+    expect(plan.clicks.map((click) => click.beat)).toEqual([...Array(19).keys()]);
+    expect(plan.clicks.some((click) => click.beat === 19)).toBe(false);
+    expect(plan.clicks.filter((click) => click.accent).map((click) => click.beat)).toEqual([
+      0, 4, 8, 12, 16,
+    ]);
   });
 
   it('places each note display onset at exercise start + index * beat duration', () => {
     const plan = buildRunnerPlan(C_MAJOR_SCALE, 100);
-    expect(plan.displayOnsetsMs).toEqual([...Array(15).keys()].map(i => 2400 + i * 600));
+    expect(plan.displayOnsetsMs).toEqual([...Array(15).keys()].map((i) => 2400 + i * 600));
     expect(plan.displayOnsetsMs[14]).toBe(10800);
     const fast = buildRunnerPlan(C_MAJOR_SCALE, 120);
     expect(fast.displayOnsetsMs[0]).toBe(2000);
@@ -45,7 +47,11 @@ describe('runnerStateAt', () => {
   const plan = buildRunnerPlan(C_MAJOR_SCALE, 100);
 
   it('counts down the 4-beat count-in', () => {
-    expect(runnerStateAt(plan, 0)).toEqual({ phase: 'countin', activeIndex: -1, countInRemaining: 4 });
+    expect(runnerStateAt(plan, 0)).toEqual({
+      phase: 'countin',
+      activeIndex: -1,
+      countInRemaining: 4,
+    });
     expect(runnerStateAt(plan, -500).countInRemaining).toBe(4);
     expect(runnerStateAt(plan, 599).countInRemaining).toBe(4);
     expect(runnerStateAt(plan, 600).countInRemaining).toBe(3);
@@ -54,9 +60,21 @@ describe('runnerStateAt', () => {
   });
 
   it('advances the active note on exact note-beat boundaries', () => {
-    expect(runnerStateAt(plan, 2400)).toEqual({ phase: 'playing', activeIndex: 0, countInRemaining: 0 });
-    expect(runnerStateAt(plan, 2999)).toEqual({ phase: 'playing', activeIndex: 0, countInRemaining: 0 });
-    expect(runnerStateAt(plan, 3000)).toEqual({ phase: 'playing', activeIndex: 1, countInRemaining: 0 });
+    expect(runnerStateAt(plan, 2400)).toEqual({
+      phase: 'playing',
+      activeIndex: 0,
+      countInRemaining: 0,
+    });
+    expect(runnerStateAt(plan, 2999)).toEqual({
+      phase: 'playing',
+      activeIndex: 0,
+      countInRemaining: 0,
+    });
+    expect(runnerStateAt(plan, 3000)).toEqual({
+      phase: 'playing',
+      activeIndex: 1,
+      countInRemaining: 0,
+    });
     expect(runnerStateAt(plan, 2400 + 14 * 600)).toEqual({
       phase: 'playing',
       activeIndex: 14,
@@ -70,7 +88,11 @@ describe('runnerStateAt', () => {
   });
 
   it('reports done at finish time with the final note active', () => {
-    expect(runnerStateAt(plan, plan.finishMs)).toEqual({ phase: 'done', activeIndex: 14, countInRemaining: 0 });
+    expect(runnerStateAt(plan, plan.finishMs)).toEqual({
+      phase: 'done',
+      activeIndex: 14,
+      countInRemaining: 0,
+    });
     expect(runnerStateAt(plan, plan.finishMs + 1000)).toEqual({
       phase: 'done',
       activeIndex: 14,
