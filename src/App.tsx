@@ -183,10 +183,11 @@ export default function App() {
     const frames = takeFrames.current;
     takeFrames.current = [];
 
-    const audio = await engineRef.current?.stopRecording();
-
     const onsets = detectOnsets(frames);
     const rhythm = evaluateRhythm(C_MAJOR_SCALE, onsets, tempo);
+
+    const audio = await engineRef.current?.stopRecording();
+
     const rows = events.map((event, i) => {
       const cents = median(noteSamples.current[i] ?? []);
       const rhythmNote = rhythm.notes[i];
@@ -238,6 +239,7 @@ export default function App() {
     const frequencyBuffer = new Float32Array(analyser.frequencyBinCount);
     const fluxMeter = new SpectralFluxMeter(ctx.sampleRate, analyser.fftSize);
     const tracker = getTracker();
+    let latestPitch: PitchObservation | null = null;
 
     const tick = () => {
       if (doneRef.current) return;
@@ -282,6 +284,7 @@ export default function App() {
             midi: pitch.midi,
             clarity: detected.clarity,
           };
+          latestPitch = pitchObservation;
           setTuner(
             tracker.update(
               {
@@ -299,7 +302,7 @@ export default function App() {
             timeMs: rawElapsedMs - plan.exerciseStartMs,
             rms,
             flux,
-            pitch: pitchObservation,
+            pitch: latestPitch,
           });
         }
       }
@@ -353,7 +356,7 @@ export default function App() {
     let last = 0;
     const tick = () => {
       const now = ctx.currentTime * 1000;
-      if (now - last > 45) {
+      if (now - last > PITCH_ANALYSIS_INTERVAL_MS) {
         last = now;
         analyser.getFloatTimeDomainData(buffer);
         const found = detectPitch(buffer, ctx.sampleRate);

@@ -213,6 +213,34 @@ describe('evaluateRhythm replay fixtures', () => {
     expect(boundary.notes[1]).toEqual({ onsetMs: -250, rawOnsetTimeMs: 250, status: 'red' });
   });
 
+  it('uses tempo-generic windows at 50 BPM and 180 BPM', () => {
+    const times50 = expectedAt(50);
+    expect(times50[14]).toBe(16800);
+    const onTime50 = evaluate(times50, 50);
+    expect(onTime50.notes.every((note) => note.status === 'green')).toBe(true);
+    const boundary50 = evaluate([times50[1] + 600], 50);
+    expect(boundary50.notes[1].status).toBe('missing');
+    expect(boundary50.notes[2]).toEqual({
+      onsetMs: -600,
+      rawOnsetTimeMs: times50[1] + 600,
+      status: 'red',
+    });
+
+    const times180 = expectedAt(180);
+    const onTime180 = evaluate(times180, 180);
+    expect(onTime180.notes.every((note) => note.status === 'green')).toBe(true);
+    const late180 = evaluate([times180[1] + 50], 180);
+    expect(late180.notes[1]).toEqual({
+      onsetMs: 50,
+      rawOnsetTimeMs: times180[1] + 50,
+      status: 'orange',
+    });
+    const crossed180 = evaluate([times180[1] + 180], 180);
+    expect(crossed180.notes[1].status).toBe('missing');
+    expect(crossed180.notes[2].status).toBe('red');
+    expect(crossed180.notes[2].onsetMs).toBe(Math.round(180 - (times180[2] - times180[1])));
+  });
+
   it('derives expected events from expectedOnsetMs and event count, not fixed indices', () => {
     const customExercise: Exercise = {
       ...C_MAJOR_SCALE,
@@ -333,10 +361,34 @@ describe('detectOnsets', () => {
     expect(result).toEqual([{ timeMs: 400 }]);
   });
 
+  it('still emits separate legato flux transitions after the baseline window', () => {
+    const result = detectOnsets(
+      makeFrames(1400, (timeMs) => ({
+        rms: LOUD_RMS,
+        flux: timeMs === 400 || timeMs === 1008 ? 0.5 : 0,
+        pitch: timeMs >= 400 ? pitch(60) : null,
+      })),
+      TEST_OPTIONS,
+    );
+    expect(result).toEqual([{ timeMs: 400 }, { timeMs: 1008 }]);
+  });
+
   it('does not retrigger on a sustained steady tail', () => {
     const result = detectOnsets(
       makeFrames(2000, (timeMs) => ({
         rms: timeMs >= 400 ? LOUD_RMS : QUIET_RMS,
+        pitch: timeMs >= 480 ? pitch(60) : null,
+      })),
+      TEST_OPTIONS,
+    );
+    expect(result).toEqual([{ timeMs: 400 }]);
+  });
+
+  it('does not retrigger on repeated vibrato flux spikes during a held note', () => {
+    const result = detectOnsets(
+      makeFrames(1600, (timeMs) => ({
+        rms: timeMs >= 400 ? LOUD_RMS : QUIET_RMS,
+        flux: timeMs >= 400 && (timeMs - 400) % 160 === 0 ? 0.3 : 0,
         pitch: timeMs >= 480 ? pitch(60) : null,
       })),
       TEST_OPTIONS,
@@ -393,5 +445,14 @@ describe('detectOnsets', () => {
       TEST_OPTIONS,
     );
     expect(result).toEqual([{ timeMs: -400 }, { timeMs: 0 }]);
+  });
+
+  it('sorts onsets when input frames are unsorted', () => {
+    const frames = makeFrames(1200, (timeMs) => ({
+      rms:
+        (timeMs >= 400 && timeMs < 464) || (timeMs >= 640 && timeMs < 704) ? LOUD_RMS : QUIET_RMS,
+      pitch: (timeMs >= 480 && timeMs < 528) || (timeMs >= 720 && timeMs < 768) ? pitch(60) : null,
+    })).reverse();
+    expect(detectOnsets(frames, TEST_OPTIONS)).toEqual([{ timeMs: 400 }, { timeMs: 640 }]);
   });
 });

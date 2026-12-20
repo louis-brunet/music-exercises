@@ -19,13 +19,13 @@ export interface OnsetDetectionOptions {
 
 // Reuses the post-gain RMS floor; adaptive median baseline handles steady room noise above it.
 export const ONSET_RMS_FLOOR = MIN_RMS;
-// Rolling baseline history (ms); higher = steadier against noise, slower to adapt after a note starts.
+// Rolling baseline history (ms); keep below the fastest beat (333 ms at 180 BPM) so a previous flux peak does not mask the next note.
 export const ONSET_BASELINE_WINDOW_MS = 300;
-// Energy rise over baseline needed to trigger; higher = fewer false attacks, misses soft tonguing.
+// Energy rise over median baseline needed to trigger; higher = fewer false attacks, misses soft tonguing.
 export const ONSET_RMS_RISE_RATIO = 2.5;
 // Minimum spectral flux for a legato/pitch-change attack; higher = fewer vibrato triggers, misses smooth transitions.
 export const ONSET_FLUX_FLOOR = 0.02;
-// Flux rise over baseline needed to trigger; higher = fewer false attacks, misses soft legato transitions.
+// Flux rise over the peak recent flux needed to trigger; higher = fewer vibrato repeats, misses soft legato transitions.
 export const ONSET_FLUX_RISE_RATIO = 3;
 // How far after a candidate a confident pitch may arrive (ms); higher = tolerates slow attacks, more noise leaks.
 export const PITCH_CONFIRM_MS = 180;
@@ -68,9 +68,10 @@ export function detectOnsets(
     let rise = false;
     if (baselineRms.length > 0) {
       const energyRise = frame.rms >= Math.max(rmsFloor, median(baselineRms) * rmsRiseRatio);
+      // Flux uses the recent peak, not the median, so repeated vibrato/beating spikes suppress each other.
+      const fluxBase = Math.max(...baselineFlux);
       const fluxRise =
-        frame.rms >= rmsFloor &&
-        frame.flux >= Math.max(fluxFloor, median(baselineFlux) * fluxRiseRatio);
+        frame.rms >= rmsFloor && frame.flux >= Math.max(fluxFloor, fluxBase * fluxRiseRatio);
       rise = energyRise || fluxRise;
     }
 
