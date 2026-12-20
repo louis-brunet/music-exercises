@@ -6,8 +6,9 @@ A local-first trumpet practice app. The current slice contains:
 - Written/concert score toggle. Exercise events remain stored as concert-pitch MIDI; the display transposes written notation up a major second.
 - 50–180 BPM tempo slider, one-bar (4-beat) count-in with configurable metronome, manual finish and automatic completion at the end of the final measure.
 - Live microphone tuner using `@audio/pitch-pyin` single-frame pYIN with confidence gating, smoothing and octave-jump suppression; A4 = 440 Hz.
-- Offline exercise analysis: raw mono PCM captured via AudioWorklet during the take, pYIN note detection in a Web Worker after finish, and custom assignment/evaluation with the agreed green/amber/red thresholds, missing/extra note handling, and an explicit latency-offset option (default 0).
-- IndexedDB storage for session results, personal bests and recorded audio blobs.
+- Offline exercise analysis: raw mono PCM captured via AudioWorklet during the take, pYIN note detection in a Web Worker after finish, and custom assignment/evaluation with the agreed green/amber/red thresholds, missing/extra note handling, and an explicit latency-offset option (default 0). Pitch is scored as the median cents of each note's stable middle pYIN frames (attack and transition edges skipped).
+- Results screen: annotated score (note heads = pitch status, dots below the staff = rhythm status), note table with separate cents/onset/status columns, per-dimension green/amber/red KPI counts, personal-best eligibility badge, and a recent-sessions history.
+- IndexedDB storage for session results, personal bests and recorded audio blobs. A personal best requires every note green in both pitch and rhythm at a tempo higher than the existing best; quota-exceeded saves retry without the recording, and a clear-data action removes all local practice data.
 
 ## Run locally
 
@@ -54,8 +55,8 @@ See `data/recordings/README.md` for what each recording fixture contains.
 - Input latency is not yet calibrated: onset deviations are reported truthfully against the count-in clock (no hidden shift), so 40 ms rhythm thresholds can be tight on some hardware. An explicit latency-offset option exists but has no calibration UI yet.
 - Exercise analysis is offline after Finish; there is no live note feedback or restart-on-mistake mode in this version. Score progression is tempo-driven.
 - `@audio/pitch-pyin` is a young dependency pinned exactly to `2.1.0`; its detection constants and output on arbitrary/legato material may need tuning. Tuner pYIN clarity gate (0.4) is provisional.
-- pYIN output is intentionally permissive: arbitrary notes can produce short fragments/extras, and soft/quiet/slurred notes depend on microphone and room calibration. Dedicated pitch-evaluation refinements are planned.
-- The result panel shows note-by-note pitch and rhythm status, missing/extra summaries and basic KPIs; annotated-score and playback review features are planned.
+- pYIN output is intentionally permissive: arbitrary notes can produce short fragments/extras, and soft/quiet/slurred notes depend on microphone and room calibration (see the deferred calibration backlog in the implementation log).
+- The result panel shows the annotated score, a note-by-note table, per-dimension KPI counts and missing/extra summaries; recorded-audio playback/review is planned.
 - Desktop only for now.
 
 ## Stack

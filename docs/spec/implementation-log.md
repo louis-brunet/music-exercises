@@ -779,6 +779,32 @@ The user cannot test with the trumpet right now and defers Task 5's manual test 
 - Old stored results without `isPersonalBest` render fine (optional field); they simply show no `★ PB` tag.
 - Task 5 + Task 6 manual scripts run together after this task (user decision recorded above).
 
+**Implemented (`a71d0b4` + review guards `a2770fc`):**
+
+- New pure `src/results.ts`: `summarizeTake(rows, tempoBpm)` (pitch green/orange/red; rhythm green/orange/red/missing; totalEvaluated; allGreen; tempoBpm — unrecognized statuses bucket pitch-red/rhythm-missing so counts always total rows.length) and `qualifiesForPersonalBest(summary, existingBestBpm)`. After review, `allGreen` requires `rows.length > 0` (the vacuous-`every()` trap on an empty take).
+- `src/storage.ts`: named `EXERCISE_KEY = 'c-major'`; `Result.isPersonalBest?`; `saveResult` derives the verdict from `notes` via the pure helpers (not the stored `allGreen` field), stores the record with the flag, updates bests only when eligible, returns `{ isPersonalBest, audioDropped }`; quota handling retries once without the audio blob on name `QuotaExceededError` (Chrome-only name match, Firefox limitation commented), persistent failures rethrow; `getResults` date-desc sorted; `clearData` clears results + bests.
+- `src/App.tsx`: per-note `{ pitch, rhythm }` marks; badge `NEW PERSONAL BEST` / `ALL GREEN` (with `· BEST n BPM` in the head line) / `KEEP PRACTISING`; KPI count chips from `summarizeTake` (progress bars dropped for chips; grid 4→3 columns, 6 tiles incl. NOTES EVALUATED and TEMPO); six-column table (cents `—` when null — resolves the Task 5 `Missed` wording minor); storage-note when the recording was dropped; `CLEAR DATA` button → confirm → `clearData` + reload; history `★ PB` tags.
+- `src/notation.tsx`: note-head fill = pitch status; rhythm dot via `setFillStyle`/`beginPath`/`arc`/`fill` at `stave.getYForLine(4) + 18` (VexFlow 5 has no `fillCircle`); with marks present the pitch colour wins over the current-note gold on heads (run gold/dimmed logic preserved when no marks — `start()` clears `last` anyway); score-footer legend `NOTE HEAD = PITCH · DOT BELOW = RHYTHM` when marks exist.
+- `src/style.css`: six-column row grid, KPI chips (missing = grey italic), storage-note, history actions + clear button, `★ PB` tag; dead `.kpi-bar` styles removed.
+- e2e: `missing-notes` rows 6–11 `['—','—','—','red','missing']` + status words on cells[3]/[4]; `tuner` `% 4` → `% 5`; `slurred` unchanged.
+
+**Verification:** `npm test` 152/152 (12 files; 134 after Task 5 + 18 new, incl. hand-rolled `vi.mock('idb')` Map fake — no new dependency); `npm run build` pass; `npm run lint` 0/0; `git diff --check` clean; `graphify update .` rebuilt; `npm run e2e` **4/4** on the committed state (orchestrator re-run; stale preview server on port 4173 cleared first). Implementer browser smoke (browse MCP, real Chrome, no mic): seeded PB + in-progress records → history date-desc with `★ PB Perfect` / `In progress`, best stat 120; CLEAR DATA flow works; one-off scratch Playwright spec confirmed KPI chips reconcile with rows, six-column head, badge wording, legend and status colours on the SVG, zero console errors.
+
+**Review (fresh read-only reviewer): approve, no blockers/majors.** PB rule exact and single-sourced; KPIs reconcile by construction; quota path correct; annotated-score stave indexing matches note grouping; backward compatible (DB version 1, optional field); no old-shape remnants. Fixed in `a2770fc` (all reviewer minors worth doing): empty-rows `allGreen` guard + test; discriminating test pinning that `saveResult` derives the verdict from notes rather than the stored `allGreen` field (the one regression the suite would not have caught); quota-without-audio no-retry branch test. Recorded, not fixed: the missing-rhythm dot is red per the locked design while the table/chip missing status is grey italic — the plan's "consistent with the table" parenthetical was wrong, the code is right; a persistent storage failure surfaces via the shared "take could not be analysed" message, which misattributes the failure (error copy to revisit when next touched); `NEW PERSONAL BEST`/`ALL GREEN` badge paths have no all-green e2e fixture (unit-pinned instead).
+
+**Status:** implemented and reviewed; manual scripts for Tasks 5 and 6 deferred until the user is back at the trumpet (decision recorded above). Deferred calibration pass is next after user validation.
+
+### Manual test script (user — run together with the Task 5 script above)
+
+1. Clean all-green take: badge `NEW PERSONAL BEST`, best stat in the header updates, history row shows `★ PB Perfect`; a second all-green take at the same/lower tempo shows `ALL GREEN · BEST n BPM` instead.
+2. One orange or red note: badge `KEEP PRACTISING`, best unchanged.
+3. Missing note: not PB-eligible; its table row shows `— / — / — / red / missing`.
+4. KPI chips reconcile with the table rows (count greens/oranges/reds by eye for one take; rhythm chip includes a missing count).
+5. Score after a take: note heads carry pitch colours, dots below the staff carry rhythm colours, footer legend visible.
+6. Reload the page: history (recent 8, newest first) and personal best remain.
+7. CLEAR DATA in the practice log: confirm dialog → history empty, best `—`.
+8. Storage-limit behaviour (optional, hard to trigger manually): with browser storage nearly full the results still save and a "Recording not saved" note appears; otherwise it is unit-faked only.
+
 ### Manual test script (user)
 
 1. `npm run dev`, grant mic, Written mode, tempo 100, Start: tuner live through count-in/trailing rest as before; take finishes into `EVALUATING…` then results.
