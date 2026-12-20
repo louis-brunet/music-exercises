@@ -292,7 +292,7 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 
 ## Task 4 — Rhythm capture + evaluation
 
-**Status:** implemented, reviewed (no blockers/majors), awaiting user testing/acceptance on `main`.
+**Status:** accepted by user after manual trumpet/headset testing; fine-tuning of the custom analysis pipeline deferred for later (see calibration note in `vertical-slice-tasks.md`).
 
 **Commits (on `main`):**
 
@@ -498,3 +498,5 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 - `src/rhythm.test.ts`: new fixtures for default-tuning soft attack over loud tail with slow pitch confirmation, smooth slurred half-step transition from low-flux hump, legato after sustained high-flux plateau, legato after oscillating high-flux vibrato, vibrato wobble + octave glitch no retrigger, late pitch beyond confirmation window rejected. Existing 101 tests remain green; total 107 tests.
 - Verification: `npm test` 107/107 pass, `npm run build` pass, `npm run lint` clean, `git diff --check` clean, `graphify update .` rebuilt (386 nodes, 640 edges).
 - Remaining risks: thresholds still calibration defaults needing real-trumpet validation; legato needs ≥2 confident pitch samples in pre/post windows (very quiet/slurred transitions with sparse pitch may still miss); same-pitch legato at constant loudness remains a limitation; patterned vibrato with flux stronger than the actual transition could anchor near a vibrato spike.
+
+**User feedback round 3 & acceptance:** fully slurred notes are picked up much better (primary issue fixed); Task 4 accepted by the user for now, with fine-tuning of the custom analysis pipeline to be made later. User provided sample recordings in `data/recordings/` (`c_major_tongued.m4a`, `c_major_slurred.m4a`, `c_major_missing_notes.m4a`, `mismatched_rhythm.m4a`, headset mic, plus Windows `:Zone.Identifier` sidecars) for both the pYIN library spike and further app testing; folder gitignored, not committed. User also confirmed live low-latency exercise analysis / restart-on-mistake is a nice-to-have, not a hard requirement, and is open to removing it and using multiple libraries for different purposes (e.g. a tuner-specific pitch library if needed). Next: time-boxed `@audio/pitch-pyin` spike on the recordings.

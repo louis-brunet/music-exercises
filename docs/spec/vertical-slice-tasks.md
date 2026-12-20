@@ -175,6 +175,8 @@ This is the calibration-heavy task. Budget iteration time.
 - Missing-note grace period. Recommended: half a beat past the expected onset, then missing.
 - Input-latency handling. Input latency alone can exceed 40 ms on desktop. Plan a calibration step or explicitly widen the threshold. Do not silently shift timings.
 
+**Calibration/fine-tuning follow-up (deferred):** onset-detector constants (`ONSET_RMS_RISE_RATIO`, `ONSET_FLUX_FLOOR`, `ONSET_FLUX_CLEAR_FLOOR`, `ONSET_FLUX_RISE_RATIO`, `ONSET_BASELINE_WINDOW_MS`, `PITCH_CONFIRM_MS`, `ONSET_REFRACTORY_MS`, pitch-change thresholds) are starting defaults. Fine-tune the custom analysis pipeline against real trumpet/headset recordings later (sample clips in `data/recordings/`). Live in-exercise analysis/restart-on-mistake is not a hard requirement — it is a nice-to-have and the experimental toggle may be removed.
+
 ---
 
 ### Task 5 — Pitch capture + evaluation
