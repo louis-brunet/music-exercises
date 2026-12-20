@@ -181,12 +181,12 @@ Starting should:
 
 1. Request microphone access if it has not already been granted.
 2. Initialise audio analysis.
-3. Display a two-bar count-in.
+3. Display a one-bar count-in (4 beats in 4/4), with an audible click on each beat when the metronome is enabled.
 4. Begin the exercise after the count-in.
 5. Start recording and evaluation.
 6. Begin score progression.
 
-The count-in must be synchronised with the configured tempo.
+The count-in must be synchronised with the configured tempo. Metronome clicks during the count-in and exercise are on by default and can be turned off by the user before starting or during a run.
 
 Microphone permission must be handled gracefully. If access is denied or unavailable, explain the issue and provide a clear recovery path.
 
@@ -573,7 +573,7 @@ The following criteria define the intended POC experience.
 
 - [ ] The user can set tempo.
 - [ ] The user explicitly starts the exercise.
-- [ ] A two-bar count-in occurs before the first note.
+- [ ] A one-bar count-in occurs before the first note.
 - [ ] The exercise begins recording and evaluating after the count-in.
 - [ ] The user can finish manually.
 - [ ] The exercise finishes automatically after the final note.

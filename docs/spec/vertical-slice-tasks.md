@@ -41,7 +41,7 @@ These issues cross module boundaries, so fixing them one by one in the current c
 | # | Task | What you can test | Size | Depends on |
 |---|---|---|---|---|
 | 1 | Correct static score + shared exercise model | 15 notes, spelling, written/concert toggle, highlight | M | — |
-| 2 | Metronome, count-in, exercise clock, score progression | Clicks, 2-bar count-in, moving highlight, finish | M | 1 |
+| 2 | Metronome, count-in, exercise clock, score progression | Clicks, 1-bar count-in, moving highlight, finish | M | 1 |
 | 3 | Live tuner | Mic, pitch, cents, written/concert display, confidence | L | — |
 | 4 | Rhythm capture + evaluation | Early/late/missing notes, onset ms, green/orange/red | L | 2, 3 |
 | 5 | Pitch capture + evaluation | In-tune/sharp/flat/wrong/silent, cents, independent status | M | 3, 4 |
@@ -84,28 +84,30 @@ Tasks 1 and 3 are independent. Swap them if attacking the riskiest audio work fi
 
 ### Task 2 — Metronome, count-in, exercise clock, runner
 
-**Outcome:** Press Start, hear two bars of clicks, watch the score track the beat, finish manually or automatically.
+**Outcome:** Press Start, hear one bar of clicks (when the metronome is on), watch the score track the beat, finish manually or automatically.
 
 **Scope**
 
 - Web Audio lookahead click scheduler: schedule ahead on `AudioContext.currentTime`; accent beat 1. Do not schedule one `setTimeout` per click.
 - State machine: `idle → countin → playing → done`.
-- Two-bar count-in in 4/4 = 8 beats, synchronised with the configured tempo.
+- One-bar count-in in 4/4 = 4 beats, synchronised with the configured tempo.
 - Expected onset = exercise start + index × beat duration. One clock drives clicks, highlight, and auto-finish.
 - Smooth score scroll that keeps the current note visible.
 - Tempo slider disabled during count-in and playing.
+- Metronome clicks configurable (on by default); click every count-in and exercise beat, accent beat 1. The setting can be changed before starting or during a run.
 - Manual finish control and automatic finish after the final note plus a short tail.
 
 **Not in this task:** microphone, pitch, scoring, results.
 
 **Test script**
 
-1. Start at 100 BPM; count 8 audible clicks before the first note.
+1. Start at 100 BPM; count 4 audible clicks before the first note.
 2. Tap along; the highlighted note advances on the beat.
 3. Change tempo before starting; clicks and highlight follow the new tempo.
-4. Finish manually mid-exercise; the run stops cleanly.
-5. Let it run to the end; it finishes automatically.
-6. Run for two minutes and check for audible drift against a separate metronome.
+4. Turn the metronome off; start and confirm no clicks are heard while the highlight still advances on the beat. Turn it back on mid-run and confirm clicks resume in time.
+5. Finish manually mid-exercise; the run stops cleanly.
+6. Let it run to the end; it finishes automatically.
+7. Run for two minutes and check for audible drift against a separate metronome.
 
 **Done when:** clicks, highlight, count-in, and finish never disagree.
 
@@ -247,6 +249,8 @@ If this task grows, split it into 6a (results + PB) and 6b (persistence + histor
 | Topic | Decision for v1 | Rationale | Revisit when |
 |---|---|---|---|
 | Score progression | Tempo-driven | Matches the metronome and “continue on mistake” default | Onset-adaptive mode is designed |
+| Count-in | One bar (4 beats in 4/4), synchronised with tempo | Shorter wait before playing; one bar is enough to feel the pulse | Longer lead-in is requested |
+| Metronome audio | On by default, configurable on/off; click every count-in and exercise beat, accent beat 1 | Some users practise silently or record; default matches POC intent | Per-beat mute or volume control is requested |
 | Missing note | Half-beat grace after expected onset, then missing | Avoids stealing the next note's slot | Real trumpet timing data is collected |
 | Pitch sampling | Skip attack, median of middle 50% | Robust to vibrato and unstable attacks | Short notes or different exercises are added |
 | Rhythm reference | Count-in clock | Simple and deterministic | Latency calibration is added |
@@ -292,7 +296,7 @@ Current smoke coverage in `src/audio.test.ts`:
 Tests to add as tasks progress:
 
 - **Task 1:** exercise has 15 events; concert-to-written transposition; spelling and octaves; expected onsets at a given tempo.
-- **Task 2:** beat duration, 8-beat count-in, onset schedule, finish time.
+- **Task 2:** beat duration, 4-beat count-in, onset schedule, finish time.
 - **Task 4:** rhythm evaluator over replay fixtures; exact boundaries at 40 ms and 100 ms; missing and extra notes.
 - **Task 5:** pitch evaluator over replay fixtures; exact boundaries at 15 and 35 cents; attack/transition exclusion; missing notes.
 - **Task 6:** KPI aggregation, PB qualification, history ordering, storage round-trip (add a fake IndexedDB helper when needed).

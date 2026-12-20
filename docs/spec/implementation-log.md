@@ -2,6 +2,13 @@
 
 Durable state for the vertical-slice work. Updated by the orchestrator after each phase.
 
+## Working agreements
+
+- Solo developer, one task at a time. Work directly on `main`; no task branches for future tasks (Task 1's `task/1-score-domain` was merged and deleted).
+- POC does not mean minified style. New code is formatted for readability; files touched get boy-scout formatting/architecture cleanup where it stays within scope.
+- Tests for pure logic; microphone and real-time audio verified with manual scripts (plus `browse` for UI checks).
+- No new dependencies; no simulated audio in product code.
+
 ## Baseline (main @ d475d54)
 
 - `npm test`: 6/6 pass (`src/audio.test.ts`).
@@ -96,3 +103,41 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 - Desktop only; no responsive work.
 - Existing POC microphone/evaluation code stays working off the new event array; not improved (Task 2+).
 - No new dependencies (VexFlow 5.12, Vitest already installed).
+
+## Task 2 — Metronome, count-in, exercise clock, runner
+
+**Status:** in progress on `main` (no branch, per working agreement).
+**Scope change requested by user:** one-bar (4-beat) count-in instead of two bars; metronome clicks configurable on/off (default on), changeable before and during a run. Reflected in `docs/spec/initial-poc.md` and `docs/spec/vertical-slice-tasks.md`.
+
+### Plan
+
+**Files**
+
+- Create `src/runner.ts` — pure runner model: beat/onset math for the selected tempo, count-in beats, click schedule (with accents), absolute times, phase/active-index/count-in state at any elapsed time.
+- Create `src/runner.test.ts` — Vitest coverage for the pure runner.
+- Create `src/metronome.ts` — Web Audio lookahead click scheduler on `AudioContext.currentTime` (oscillator + gain clicks to `ctx.destination`), accent on beat 1, master gain gate for on/off mid-run, idempotent start/stop.
+- Modify `src/domain.ts` — allow a selected tempo override in `beatDurationMs` / `expectedOnsetMs` (defaults to `exercise.tempoBpm`, existing tests unchanged).
+- Modify `src/App.tsx` — single one-bar count-in, runner state from one `AudioContext.currentTime` clock (clicks, highlight, auto-finish), metronome toggle, readable formatting for the touched file (boy-scout), replace hardcoded 8/15/14 timing constants with runner/event values.
+- Modify `src/notation.tsx` — smooth scroll (`scrollTo` smooth) while keeping active note visible; instant reset when idle.
+- Modify `src/style.css` — metronome control styling only if the existing checkbox/control styles cannot be reused.
+
+**Design**
+
+- Runner timeline from `t = 0` at count-in start: count-in = `timeSignature.beats` (4) beats; exercise start = 4 beats; click on each count-in beat and each exercise note beat (not the trailing rest); beat 0 of each bar accented.
+- Auto-finish = exercise start + (last event onset + 1 beat) + short tail (`FINISH_TAIL_MS`, ~180 ms), driven by the same audio clock.
+- rAF only derives `phase`, `active`, `count` from `(ctx.currentTime - origin) * 1000` via pure runner functions; it does not schedule clicks or own timing.
+- Metronome uses a lookahead interval (25 ms, 100 ms horizon); on/off toggles a master gain so clicks stop/resume mid-run without disturbing timing.
+- Start still requires the microphone context from the POC (Task 3 owns audio engine/mic UX); clicks use that running `AudioContext`.
+- Recording/evaluation/tuner/results/storage behavior stays as-is, only rewired to the new clock and event counts.
+
+**Tests**
+
+- Beat duration at selected tempos (100 → 600 ms, 120 → 500 ms); count-in = 4 beats; onsets at count-in end + index × beat; finish time after final note + tail.
+- Click schedule: 4 count-in clicks + 15 note clicks, accents on count-in beat 1 and exercise beats 0/4/8/12.
+- Phase/active/count transitions at exact boundaries (0, 1 beat, 4 beats, each note beat, finish).
+
+**Risks / decisions**
+
+- 1-bar count-in and metronome on/off are user decisions recorded in the task doc.
+- `AudioContext` is still created by mic enable (POC). If microphone is denied, Start remains blocked until Task 3; noted as known limitation.
+- Boy-scout: `App.tsx` will be reformatted for readability, no behavior change outside Task 2.
