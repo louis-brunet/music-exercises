@@ -195,7 +195,7 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 
 ## Task 3 — Live tuner
 
-**Status:** implemented and re-reviewed (no blockers/majors), awaiting user testing/acceptance.
+**Status:** accepted by user after manual trumpet/headset testing (see final calibration below).
 **Commits (on `main`):**
 
 - `e99dd51` task 3: add audio engine and live tuner
@@ -287,3 +287,5 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 - Still manual: live trumpet/headset calibration; fixed 3× gain and 0.3 YIN threshold may need small real-device tuning for unusually quiet/noisy headsets. Pre-existing duplicated App load logic and save-time freeze left untouched.
 
 **Sensitivity follow-up (`3b91ee4` → next commit):** user asked for a further ~50–75% sensitivity step after real testing. Calibration: `ANALYSIS_GAIN` 3 → 4.5, `MIN_RMS` 0.003 → 0.0018 (combined pre-gain threshold 0.001 → 0.0004), `YIN_CMND_THRESHOLD` 0.3 → 0.35, `PITCH_CLARITY_THRESHOLD` 0.7 → 0.65 (aligned), `ANALYSER_FFT_SIZE` named 4096. Tracker constants exported with tradeoff comments. Noise rejection still has margin in synthetic tests (white-noise CMND ~0.95, noise-dominated tone ~0.77 vs 0.35 threshold). 65 tests pass, build/lint clean. Calibration knobs now exported/documented at `src/audio.ts` (YIN_CMND_THRESHOLD, PITCH_CLARITY_THRESHOLD, MIN_RMS, MIN/MAX_PITCH_FREQUENCY_HZ), `src/audioEngine.ts` (ANALYSIS_GAIN, ANALYSER_FFT_SIZE), `src/tuner.ts` (SMOOTHING_WINDOW, WINDOW_MAX_AGE_MS, STALE_TIMEOUT_MS, OCTAVE_JUMP_TOLERANCE_SEMITONES, OCTAVE_JUMP_CONFIRM_FRAMES, IN_TUNE_CENTS).
+
+**Final manual calibration & acceptance (`9189d9f`):** user tuned the detection constants directly during manual testing — final values: `YIN_CMND_THRESHOLD = 0.45`, `PITCH_CLARITY_THRESHOLD = 0.55`, `MIN_RMS = 0.0010` (`src/audio.ts`), `ANALYSIS_GAIN = 9.0` (`src/audioEngine.ts`). Tuner detection accepted as good enough for now; quiet low notes can still occasionally cut off when the player gets very quiet. Committed the constants (65 tests, build, lint, `git diff --check` pass; `graphify update .` run). Task 3 accepted by user. Documented deferred calibration follow-up in `docs/spec/vertical-slice-tasks.md` (Task 3 section and Deferred scope): revisit fine-tuning `ANALYSIS_GAIN`, `MIN_RMS`, `YIN_CMND_THRESHOLD`, `PITCH_CLARITY_THRESHOLD`, `STALE_TIMEOUT_MS`, smoothing and octave-suppression constants later with more real trumpet/headset/room data.

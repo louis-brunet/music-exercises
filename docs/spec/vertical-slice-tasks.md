@@ -142,6 +142,8 @@ Tasks 1 and 3 are independent. Swap them if attacking the riskiest audio work fi
 
 This is the calibration-heavy task. Budget iteration time.
 
+**Calibration follow-up (deferred):** the current detection constants (`ANALYSIS_GAIN`, `MIN_RMS`, `YIN_CMND_THRESHOLD`, `PITCH_CLARITY_THRESHOLD`, `STALE_TIMEOUT_MS`, smoothing and octave-suppression values) are manually tuned defaults. Revisit fine-tuning them later for better detection — especially quiet low notes, headset/set-back microphones, and noisy rooms — once more real trumpet recordings are available. The constants are named, documented, and exported in `src/audio.ts`, `src/audioEngine.ts`, and `src/tuner.ts` for easy adjustment.
+
 ---
 
 ### Task 4 — Rhythm capture + evaluation
@@ -276,6 +278,7 @@ If this task grows, split it into 6a (results + PB) and 6b (persistence + histor
 - Mobile layout.
 - Full analytics dashboard.
 - AudioWorklet, unless main-thread detection proves too slow.
+- Fine-tuning tuner detection constants (gain, RMS floor, YIN/clarity thresholds, stale timeout) across microphones, registers, and room noise once more real trumpet recordings are available.
 
 ---
 
