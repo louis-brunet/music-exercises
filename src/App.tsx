@@ -1,49 +1,692 @@
-import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {detectPitch,hzToPitch} from './audio';
-import type {PitchFrame} from './audio';
-import {C_MAJOR_SCALE,spellingLabel} from './domain';
-import {Score} from './notation';
-import {getBest,getResults,saveResult} from './storage';
-import type {Result} from './storage';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { detectPitch, hzToPitch } from './audio';
+import type { PitchFrame } from './audio';
+import { C_MAJOR_SCALE, beatDurationMs, spellingLabel } from './domain';
+import { Metronome } from './metronome';
+import { Score } from './notation';
+import { buildRunnerPlan, runnerStateAt } from './runner';
+import type { RunnerPhase, RunnerPlan } from './runner';
+import { getBest, getResults, saveResult } from './storage';
+import type { Result } from './storage';
 
-const midiLabel=(midi:number)=>{const pc=((midi%12)+12)%12;const octave=Math.floor(midi/12)-1;return `${['C','D♭','D','E♭','E','F','G♭','G','A♭','A','B♭','B'][pc]}${octave}`;};
-const status=(v:number,green:number,orange:number)=>v<=green?'green':v<=orange?'orange':'red';
-const median=(a:number[])=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];};
+const RUN_LEAD_SEC = 0.06;
 
-type Phase='idle'|'countin'|'playing'|'done';
-export default function App(){
- const [tempo,setTempo]=useState(C_MAJOR_SCALE.tempoBpm),[written,setWritten]=useState(true),[phase,setPhase]=useState<Phase>('idle'),[count,setCount]=useState(8),[active,setActive]=useState(-1),[debugIndex,setDebugIndex]=useState(-1),[frames,setFrames]=useState<PitchFrame|null>(null),[mic,setMic]=useState<'off'|'on'|'error'>('off'),[error,setError]=useState(''),[best,setBest]=useState<number|null>(null),[history,setHistory]=useState<Result[]>([]),[last,setLast]=useState<Result|null>(null),[restartOnMistake,setRestartOnMistake]=useState(false);
- const audioRef=useRef<{ctx:AudioContext;stream:MediaStream;source:MediaStreamAudioSourceNode;analyser:AnalyserNode;recorder:MediaRecorder|null;chunks:Blob[]}|null>(null);
- const raf=useRef<number>(0),startAt=useRef(0),phaseStart=useRef(0),noteSamples=useRef<number[][]>([]),noteOnsets=useRef<(number|null)[]>([]),noteSeen=useRef<boolean[]>([]),lastDetected=useRef(0),lastAnalysis=useRef(0),doneRef=useRef(false),audioBlob=useRef<Blob|undefined>(undefined);
- const beatMs=60000/tempo;
- const events=C_MAJOR_SCALE.events,effectiveActive=debugIndex>=0?debugIndex:active;
- const marks=useMemo(()=>last?.notes.map(n=>n.pitchStatus==='green'&&n.rhythmStatus==='green'?'green':n.pitchStatus==='red'||n.rhythmStatus==='red'?'red':'orange')??[],[last]);
- const load=useCallback(async()=>{const [b,h]=await Promise.all([getBest(),getResults()]);setBest(b);setHistory(h.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,8));},[]);
- useEffect(()=>{load();return()=>{cancelAnimationFrame(raf.current);audioRef.current?.stream.getTracks().forEach(t=>t.stop());audioRef.current?.ctx.close();};},[load]);
- const enableMic=useCallback(async()=>{try{setError('');const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});const ctx=new AudioContext();await ctx.resume();const source=ctx.createMediaStreamSource(stream);const analyser=ctx.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=0;source.connect(analyser);let recorder:MediaRecorder|null=null;try{recorder=new MediaRecorder(stream);recorder.ondataavailable=e=>{if(e.data.size)audioRef.current?.chunks.push(e.data);};}catch{}audioRef.current={ctx,stream,source,analyser,recorder,chunks:[]};setMic('on');}catch(e){setMic('error');setError(e instanceof Error?e.message:'Microphone permission failed.');}},[]);
- const finish=useCallback(async()=>{if(doneRef.current)return;doneRef.current=true;cancelAnimationFrame(raf.current);const activeRecorder=audioRef.current?.recorder;if(activeRecorder?.state==='recording'){await new Promise<void>(resolve=>{activeRecorder.addEventListener('stop',()=>resolve(),{once:true});activeRecorder.stop();});}const rows=events.map((event,i)=>{const c=median(noteSamples.current[i]??[]);const onset=noteOnsets.current[i];const onsetMs=onset===null?null:onset-i*beatMs;return {target:spellingLabel(event.concert),played:c===null?null:midiLabel(Math.round(event.concertMidi+c/100)),cents:c===null?null:Math.round(c),onsetMs:onsetMs===null?null:Math.round(onsetMs),pitchStatus:c===null?'red':status(Math.abs(c),15,35),rhythmStatus:onsetMs===null?'red':status(Math.abs(onsetMs),40,100)};});const p=rows.map(r=>Math.abs(r.cents??999)),r=rows.map(x=>Math.abs(x.onsetMs??999));const pg=rows.filter(x=>x.pitchStatus==='green').length,rg=rows.filter(x=>x.rhythmStatus==='green').length;const allGreen=pg===15&&rg===15;const result:Result={id:crypto.randomUUID(),date:new Date().toISOString(),tempo,pitchGreen:pg,rhythmGreen:rg,pitchAvg:Math.round(p.reduce((a,b)=>a+b,0)/15),rhythmAvg:Math.round(r.reduce((a,b)=>a+b,0)/15),allGreen,notes:rows,audio:audioBlob.current};await saveResult(result);setLast(result);setPhase('done');setActive(14);await load();},[beatMs,load,tempo]);
- const runLoop=useCallback(()=>{const a=audioRef.current;if(!a)return;const buf=new Float32Array(a.analyser.fftSize);const tick=()=>{if(doneRef.current)return;const now=performance.now();if(phase==='countin'){const elapsed=now-phaseStart.current;const remain=Math.max(0,8-Math.floor(elapsed/beatMs));setCount(remain);if(elapsed>=8*beatMs){setPhase('playing');startAt.current=now;setActive(0);} }else if(phase==='playing'){
- const elapsed=now-startAt.current;const idx=Math.min(14,Math.floor(elapsed/beatMs));setActive(idx);if(now-lastAnalysis.current>45){lastAnalysis.current=now;a.analyser.getFloatTimeDomainData(buf);const detected=detectPitch(buf,a.ctx.sampleRate);if(detected){const p=hzToPitch(detected.frequency);setFrames({...p,clarity:detected.clarity,time:now});const midi=p.midi;const target=events[idx].concertMidi;noteSamples.current[idx].push((midi-target)*100);if(!noteSeen.current[idx]){noteSeen.current[idx]=true;noteOnsets.current[idx]=elapsed;}lastDetected.current=now;
- if(restartOnMistake&&Math.abs(midi-target)>1.6&&elapsed>idx*beatMs+100){setError('Wrong note detected. Restart mode is enabled; finish this attempt and start again.');}
- }else if(now-lastDetected.current>500){setFrames(null);}}
- if(elapsed>=15*beatMs+180){void finish();return;}
- }raf.current=requestAnimationFrame(tick);};raf.current=requestAnimationFrame(tick);},[beatMs,finish,phase,restartOnMistake]);
- useEffect(()=>{if((phase==='countin'||phase==='playing')&&audioRef.current)runLoop();return()=>cancelAnimationFrame(raf.current);},[phase,runLoop]);
- useEffect(()=>{if(mic!=='on'||phase==='countin'||phase==='playing')return;const a=audioRef.current;if(!a)return;const buf=new Float32Array(a.analyser.fftSize);let last=0,lastSound=0;const tick=(now:number)=>{if(now-last>45){last=now;a.analyser.getFloatTimeDomainData(buf);const found=detectPitch(buf,a.ctx.sampleRate);if(found){const p=hzToPitch(found.frequency);setFrames({...p,clarity:found.clarity,time:now});lastSound=now;}else if(now-lastSound>500){setFrames(null);}}raf.current=requestAnimationFrame(tick);};raf.current=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf.current);},[mic,phase]);
- const start=async()=>{if(!audioRef.current)await enableMic();if(!audioRef.current)return;doneRef.current=false;audioBlob.current=undefined;noteSamples.current=events.map(()=>[]);noteOnsets.current=events.map(()=>null);noteSeen.current=events.map(()=>false);setLast(null);setError('');setActive(-1);setDebugIndex(-1);setCount(8);phaseStart.current=performance.now();setPhase('countin');const rec=audioRef.current.recorder;if(rec&&rec.state==='inactive'){audioRef.current.chunks=[];rec.start();rec.onstop=()=>{audioBlob.current=new Blob(audioRef.current?.chunks??[],{type:rec.mimeType||'audio/webm'});};}}
- const stop=()=>{void finish();};
- const writtenTuner=frames?hzToPitch(frames.frequency*Math.pow(2,2/12)):null;const display=written?writtenTuner:frames?hzToPitch(frames.frequency):null;const shownCents=display?.cents??0;
- return <main className="app-shell"><header className="topbar"><div className="brand"><div className="brand-mark">♬</div><div><div className="brand-name">BRASS<span>LAB</span></div><div className="brand-sub">PERSONAL PRACTICE STUDIO</div></div></div><div className="local-pill"><i/> LOCAL SESSION</div></header>
- <section className="intro"><div><div className="eyebrow">TRUMPET · DAILY PRACTICE</div><h1>Build your sound.<br/><em>One note at a time.</em></h1><p>A focused practice space for intonation, timing and consistency.</p></div><div className="intro-stat"><span>PERSONAL BEST</span><strong>{best?`${best} BPM`:'—'}</strong><small>{best?'All notes green':'Complete a perfect take to set'}</small></div></section>
- <section className="practice-grid"><div className="main-panel panel"><div className="panel-head"><div><div className="eyebrow">EXERCISE 01</div><h2>C major scale</h2><p>One octave · Ascending & descending · Quarter notes</p></div><span className="level-tag">FOUNDATION</span></div>
- <div className="controls"><div className="tempo-control"><div className="control-label"><span>TEMPO</span><strong>{tempo} <small>BPM</small></strong></div><input aria-label="Tempo" type="range" min="50" max="180" step="1" value={tempo} disabled={phase==='countin'||phase==='playing'} onChange={e=>setTempo(Number(e.target.value))}/><div className="range-labels"><span>50</span><span>180 BPM</span></div></div><div className="pitch-toggle"><span className="control-caption">SCORE DISPLAY</span><div className="segmented"><button className={written?'selected':''} onClick={()=>setWritten(true)} disabled={phase==='countin'||phase==='playing'}>Written</button><button className={!written?'selected':''} onClick={()=>setWritten(false)} disabled={phase==='countin'||phase==='playing'}>Concert</button></div><small>{written?'B♭ trumpet · sounds a whole step lower':'Actual sounding pitch'}</small></div></div>
- <div className="score-head"><span>NOTATION</span><span>{written?'C MAJOR · WRITTEN':'B♭ MAJOR · CONCERT'} <b>·</b> 4/4</span></div><Score exercise={C_MAJOR_SCALE} mode={written?'written':'concert'} activeIndex={effectiveActive} marks={marks}/><div className="debug-note"><label>Current note (debug) <b>{debugIndex<0?'—':debugIndex+1}</b></label><input aria-label="Current note (debug)" type="range" min="-1" max={events.length-1} step="1" value={debugIndex} onChange={e=>setDebugIndex(Number(e.target.value))}/><button onClick={()=>setDebugIndex(-1)}>Clear</button></div><div className="score-footer"><span><i className="dot gold"/> CURRENT NOTE</span><span>{phase==='playing'?`${active+1} / 15`:phase==='countin'?`COUNT-IN · ${count}`:'15 NOTES'}</span></div>
- <div className="action-row">{phase==='idle'||phase==='done'?<button className="primary-btn" onClick={start}>▶ &nbsp; {phase==='done'?'PRACTISE AGAIN':'START EXERCISE'}</button>:<button className="primary-btn active-btn" onClick={stop}>■ &nbsp; FINISH SESSION</button>}<span className="start-hint">{phase==='idle'?'2-bar count-in · Microphone required':phase==='countin'?`Get ready · ${count} beats`:'Listening · play the scale steadily'}</span></div>
- {error&&<div className="error-msg">{error}</div>}
- </div>
- <aside className="side-column"><div className="tuner-panel panel"><div className="side-head"><div><div className="eyebrow">LIVE INPUT</div><h3>Precision tuner</h3></div><span className={`mic-status ${mic}`}>{mic==='on'?'● LIVE':mic==='error'?'● ERROR':'○ OFF'}</span></div><div className="tuner-note"><strong>{display?.note??'—'}</strong><span>{frames?`${shownCents>0?'+':''}${shownCents} cents`:'Play a note'}</span></div><div className="needle-wrap"><div className="needle-track"><span className="tick t1"/><span className="tick t2"/><span className="tick center"/><span className="tick t4"/><span className="tick t5"/><div className="needle" style={{left:`${Math.max(3,Math.min(97,50+(shownCents/50)*45))}%`}}/></div><div className="needle-labels"><span>−50</span><span>IN TUNE</span><span>+50</span></div></div><div className="frequency"><span>FREQUENCY</span><strong>{frames?`${frames.frequency.toFixed(1)} Hz`:'— Hz'}</strong></div><div className="tuner-foot">A4 = 440 Hz <span>·</span> {written?'Written pitch view':'Concert pitch view'}</div>{mic!=='on'&&<button className="mic-btn" onClick={enableMic}>ENABLE MICROPHONE</button>}</div>
- <div className="guide-panel panel"><div className="eyebrow">SCORING GUIDE</div><h3>What we measure</h3><div className="guide-row"><i className="dot green"/><div><b>Pitch accuracy</b><small>±15¢ green · ±35¢ amber</small></div></div><div className="guide-row"><i className="dot blue"/><div><b>Rhythm accuracy</b><small>±40 ms green · ±100 ms amber</small></div></div><div className="guide-note">A personal best is saved only when every note is green in both measures.</div><label className="restart-option"><input type="checkbox" checked={restartOnMistake} onChange={e=>setRestartOnMistake(e.target.checked)} disabled={phase==='countin'||phase==='playing'}/> Restart-on-mistake mode <small>Experimental · default continues</small></label></div></aside></section>
- {last&&<section className="results panel"><div className="panel-head"><div><div className="eyebrow">SESSION COMPLETE</div><h2>{last.allGreen?'Excellent performance':'Practice results'}</h2><p>{new Date(last.date).toLocaleString()} · {last.tempo} BPM</p></div><span className={`result-badge ${last.allGreen?'perfect':''}`}>{last.allGreen?'PERSONAL BEST ELIGIBLE':'KEEP PRACTISING'}</span></div><div className="kpi-grid"><div className="kpi"><span>PITCH GREEN</span><strong>{last.pitchGreen}<small>/15</small></strong><div className="kpi-bar"><i style={{width:`${last.pitchGreen/15*100}%`}}/></div></div><div className="kpi"><span>RHYTHM GREEN</span><strong>{last.rhythmGreen}<small>/15</small></strong><div className="kpi-bar"><i style={{width:`${last.rhythmGreen/15*100}%`}}/></div></div><div className="kpi"><span>AVG. PITCH DEVIATION</span><strong>{last.pitchAvg}<small>¢</small></strong></div><div className="kpi"><span>AVG. ONSET DEVIATION</span><strong>{last.rhythmAvg}<small>ms</small></strong></div></div><div className="note-results"><div className="table-head"><span>NOTE</span><span>PLAYED</span><span>PITCH</span><span>ONSET</span><span>RHYTHM</span></div>{last.notes.map((n,i)=><div className="note-row" key={i}><b>{i+1}. {written?spellingLabel(events[i].written):n.target}</b><span>{n.played??'—'}</span><span className={`status-text ${n.pitchStatus}`}>{n.cents===null?'Missed':`${n.cents>0?'+':''}${n.cents}¢`}</span><span>{n.onsetMs===null?'—':`${n.onsetMs>0?'+':''}${n.onsetMs} ms`}</span><span className={`status-text ${n.rhythmStatus}`}>{n.rhythmStatus}</span></div>)}</div></section>}
- <section className="history panel"><div className="panel-head"><div><div className="eyebrow">YOUR PRACTICE LOG</div><h2>Recent sessions</h2></div><span className="private-tag">PRIVATE · STORED ON THIS DEVICE</span></div>{history.length===0?<p className="empty-history">Your completed sessions will appear here. Record a take to start tracking progress.</p>:<div className="history-list">{history.map(h=><div className="history-row" key={h.id}><span>{new Date(h.date).toLocaleDateString()}</span><b>{h.tempo} BPM</b><span>Pitch {h.pitchGreen}/15</span><span>Rhythm {h.rhythmGreen}/15</span><span className={h.allGreen?'status-text green':'status-text orange'}>{h.allGreen?'Perfect':'In progress'}</span></div>)}</div>}</section>
- <footer>BRASSLAB <span>·</span> LOCAL-FIRST PRACTICE TOOL <span>·</span> RECORDINGS AND RESULTS STAY IN YOUR BROWSER</footer></main>
+const midiLabel = (midi: number) => {
+  const pc = ((midi % 12) + 12) % 12;
+  const octave = Math.floor(midi / 12) - 1;
+  return `${['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'][pc]}${octave}`;
+};
+
+const status = (v: number, green: number, orange: number) =>
+  v <= green ? 'green' : v <= orange ? 'orange' : 'red';
+
+const median = (values: number[]) => {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+};
+
+export default function App() {
+  const [tempo, setTempo] = useState(C_MAJOR_SCALE.tempoBpm);
+  const [written, setWritten] = useState(true);
+  const [phase, setPhase] = useState<RunnerPhase>('idle');
+  const [count, setCount] = useState(C_MAJOR_SCALE.timeSignature.beats);
+  const [active, setActive] = useState(-1);
+  const [debugIndex, setDebugIndex] = useState(-1);
+  const [frames, setFrames] = useState<PitchFrame | null>(null);
+  const [mic, setMic] = useState<'off' | 'on' | 'error'>('off');
+  const [error, setError] = useState('');
+  const [best, setBest] = useState<number | null>(null);
+  const [history, setHistory] = useState<Result[]>([]);
+  const [last, setLast] = useState<Result | null>(null);
+  const [restartOnMistake, setRestartOnMistake] = useState(false);
+  const [metronomeOn, setMetronomeOn] = useState(true);
+
+  const audioRef = useRef<{
+    ctx: AudioContext;
+    stream: MediaStream;
+    source: MediaStreamAudioSourceNode;
+    analyser: AnalyserNode;
+    recorder: MediaRecorder | null;
+    chunks: Blob[];
+  } | null>(null);
+  const raf = useRef<number>(0);
+  const originSecRef = useRef(0);
+  const planRef = useRef<RunnerPlan | null>(null);
+  const phaseRef = useRef<RunnerPhase>('idle');
+  const metronomeRef = useRef<Metronome | null>(null);
+  const noteSamples = useRef<number[][]>([]);
+  const noteOnsets = useRef<(number | null)[]>([]);
+  const noteSeen = useRef<boolean[]>([]);
+  const lastDetected = useRef(0);
+  const lastAnalysis = useRef(0);
+  const doneRef = useRef(false);
+  const audioBlob = useRef<Blob | undefined>(undefined);
+
+  const events = C_MAJOR_SCALE.events;
+  const running = phase === 'countin' || phase === 'playing';
+  const effectiveActive = debugIndex >= 0 ? debugIndex : active;
+
+  const marks = useMemo(
+    () =>
+      last?.notes.map(n =>
+        n.pitchStatus === 'green' && n.rhythmStatus === 'green'
+          ? 'green'
+          : n.pitchStatus === 'red' || n.rhythmStatus === 'red'
+            ? 'red'
+            : 'orange'
+      ) ?? [],
+    [last]
+  );
+
+  const load = useCallback(async () => {
+    const [storedBest, storedHistory] = await Promise.all([getBest(), getResults()]);
+    setBest(storedBest);
+    setHistory(storedHistory.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8));
+  }, []);
+
+  useEffect(() => {
+    load();
+    return () => {
+      cancelAnimationFrame(raf.current);
+      metronomeRef.current?.stop();
+      metronomeRef.current = null;
+      audioRef.current?.stream.getTracks().forEach(track => track.stop());
+      audioRef.current?.ctx.close();
+    };
+  }, [load]);
+
+  const enableMic = useCallback(async () => {
+    try {
+      setError('');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      const ctx = new AudioContext();
+      await ctx.resume();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0;
+      source.connect(analyser);
+      let recorder: MediaRecorder | null = null;
+      try {
+        recorder = new MediaRecorder(stream);
+        recorder.ondataavailable = event => {
+          if (event.data.size) audioRef.current?.chunks.push(event.data);
+        };
+      } catch {
+        // Recording is optional; the exercise still runs without a MediaRecorder.
+      }
+      audioRef.current = { ctx, stream, source, analyser, recorder, chunks: [] };
+      setMic('on');
+    } catch (e) {
+      setMic('error');
+      setError(e instanceof Error ? e.message : 'Microphone permission failed.');
+    }
+  }, []);
+
+  const finish = useCallback(async () => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    cancelAnimationFrame(raf.current);
+    metronomeRef.current?.stop();
+    metronomeRef.current = null;
+
+    const activeRecorder = audioRef.current?.recorder;
+    if (activeRecorder?.state === 'recording') {
+      await new Promise<void>(resolve => {
+        activeRecorder.addEventListener('stop', () => resolve(), { once: true });
+        activeRecorder.stop();
+      });
+    }
+
+    const plan = planRef.current;
+    const beatMs = plan?.beatMs ?? beatDurationMs(C_MAJOR_SCALE, tempo);
+    const rows = events.map((event, i) => {
+      const cents = median(noteSamples.current[i] ?? []);
+      const onset = noteOnsets.current[i];
+      const onsetMs = onset === null ? null : onset - i * beatMs;
+      return {
+        target: spellingLabel(event.concert),
+        played: cents === null ? null : midiLabel(Math.round(event.concertMidi + cents / 100)),
+        cents: cents === null ? null : Math.round(cents),
+        onsetMs: onsetMs === null ? null : Math.round(onsetMs),
+        pitchStatus: cents === null ? 'red' : status(Math.abs(cents), 15, 35),
+        rhythmStatus: onsetMs === null ? 'red' : status(Math.abs(onsetMs), 40, 100),
+      };
+    });
+    const pitchDeviations = rows.map(row => Math.abs(row.cents ?? 999));
+    const rhythmDeviations = rows.map(row => Math.abs(row.onsetMs ?? 999));
+    const noteCount = events.length;
+    const pitchGreen = rows.filter(row => row.pitchStatus === 'green').length;
+    const rhythmGreen = rows.filter(row => row.rhythmStatus === 'green').length;
+    const allGreen = pitchGreen === noteCount && rhythmGreen === noteCount;
+    const result: Result = {
+      id: crypto.randomUUID(),
+      date: new Date().toISOString(),
+      tempo,
+      pitchGreen,
+      rhythmGreen,
+      pitchAvg: Math.round(pitchDeviations.reduce((a, b) => a + b, 0) / noteCount),
+      rhythmAvg: Math.round(rhythmDeviations.reduce((a, b) => a + b, 0) / noteCount),
+      allGreen,
+      notes: rows,
+      audio: audioBlob.current,
+    };
+    await saveResult(result);
+    setLast(result);
+    setPhase('done');
+    phaseRef.current = 'done';
+    setActive(noteCount - 1);
+    setCount(0);
+    await load();
+  }, [load, tempo]);
+
+  useEffect(() => {
+    if (!running) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+    const buffer = new Float32Array(audio.analyser.fftSize);
+
+    const tick = () => {
+      if (doneRef.current) return;
+      const currentAudio = audioRef.current;
+      const plan = planRef.current;
+      if (!currentAudio || !plan) return;
+
+      const elapsedMs = Math.max(0, (currentAudio.ctx.currentTime - originSecRef.current) * 1000);
+      const runner = runnerStateAt(plan, elapsedMs);
+
+      if (runner.phase === 'done') {
+        void finish();
+        return;
+      }
+
+      if (runner.phase !== phaseRef.current) {
+        phaseRef.current = runner.phase;
+        setPhase(runner.phase);
+      }
+
+      if (runner.phase === 'countin') {
+        setCount(runner.countInRemaining);
+        raf.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      const idx = runner.activeIndex;
+      setActive(idx);
+      setCount(0);
+
+      const now = currentAudio.ctx.currentTime * 1000;
+      if (now - lastAnalysis.current > 45) {
+        lastAnalysis.current = now;
+        currentAudio.analyser.getFloatTimeDomainData(buffer);
+        const detected = detectPitch(buffer, currentAudio.ctx.sampleRate);
+        if (detected) {
+          const pitch = hzToPitch(detected.frequency);
+          setFrames({ ...pitch, clarity: detected.clarity, time: now });
+          const target = events[idx].concertMidi;
+          noteSamples.current[idx].push((pitch.midi - target) * 100);
+          if (!noteSeen.current[idx]) {
+            noteSeen.current[idx] = true;
+            noteOnsets.current[idx] = elapsedMs - plan.exerciseStartMs;
+          }
+          lastDetected.current = now;
+          if (
+            restartOnMistake &&
+            Math.abs(pitch.midi - target) > 1.6 &&
+            elapsedMs > plan.displayOnsetsMs[idx] + 100
+          ) {
+            setError('Wrong note detected. Restart mode is enabled; finish this attempt and start again.');
+          }
+        } else if (now - lastDetected.current > 500) {
+          setFrames(null);
+        }
+      }
+      raf.current = requestAnimationFrame(tick);
+    };
+
+    raf.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf.current);
+  }, [finish, restartOnMistake, running]);
+
+  useEffect(() => {
+    if (mic !== 'on' || running) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+    const buffer = new Float32Array(audio.analyser.fftSize);
+    let last = 0;
+    let lastSound = 0;
+    const tick = (now: number) => {
+      if (now - last > 45) {
+        last = now;
+        audio.analyser.getFloatTimeDomainData(buffer);
+        const found = detectPitch(buffer, audio.ctx.sampleRate);
+        if (found) {
+          const pitch = hzToPitch(found.frequency);
+          setFrames({ ...pitch, clarity: found.clarity, time: now });
+          lastSound = now;
+        } else if (now - lastSound > 500) {
+          setFrames(null);
+        }
+      }
+      raf.current = requestAnimationFrame(tick);
+    };
+    raf.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf.current);
+  }, [mic, running]);
+
+  const start = async () => {
+    if (!audioRef.current) await enableMic();
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    doneRef.current = false;
+    audioBlob.current = undefined;
+    noteSamples.current = events.map(() => []);
+    noteOnsets.current = events.map(() => null);
+    noteSeen.current = events.map(() => false);
+
+    const plan = buildRunnerPlan(C_MAJOR_SCALE, tempo);
+    const originSec = audio.ctx.currentTime + RUN_LEAD_SEC;
+    planRef.current = plan;
+    originSecRef.current = originSec;
+
+    metronomeRef.current?.stop();
+    const metronome = new Metronome({
+      ctx: audio.ctx,
+      clicks: plan.clicks,
+      beatMs: plan.beatMs,
+      originSec,
+      enabled: metronomeOn,
+    });
+    metronomeRef.current = metronome;
+    metronome.start();
+
+    setLast(null);
+    setError('');
+    setActive(-1);
+    setDebugIndex(-1);
+    setCount(plan.countInBeats);
+    phaseRef.current = 'countin';
+    setPhase('countin');
+
+    const recorder = audio.recorder;
+    if (recorder && recorder.state === 'inactive') {
+      audio.chunks = [];
+      recorder.start();
+      recorder.onstop = () => {
+        audioBlob.current = new Blob(audioRef.current?.chunks ?? [], {
+          type: recorder.mimeType || 'audio/webm',
+        });
+      };
+    }
+  };
+
+  const stop = () => {
+    void finish();
+  };
+
+  const toggleMetronome = (on: boolean) => {
+    setMetronomeOn(on);
+    metronomeRef.current?.setEnabled(on);
+  };
+
+  const writtenTuner = frames ? hzToPitch(frames.frequency * Math.pow(2, 2 / 12)) : null;
+  const display = written ? writtenTuner : frames ? hzToPitch(frames.frequency) : null;
+  const shownCents = display?.cents ?? 0;
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">♬</div>
+          <div>
+            <div className="brand-name">
+              BRASS<span>LAB</span>
+            </div>
+            <div className="brand-sub">PERSONAL PRACTICE STUDIO</div>
+          </div>
+        </div>
+        <div className="local-pill">
+          <i /> LOCAL SESSION
+        </div>
+      </header>
+
+      <section className="intro">
+        <div>
+          <div className="eyebrow">TRUMPET · DAILY PRACTICE</div>
+          <h1>
+            Build your sound.
+            <br />
+            <em>One note at a time.</em>
+          </h1>
+          <p>A focused practice space for intonation, timing and consistency.</p>
+        </div>
+        <div className="intro-stat">
+          <span>PERSONAL BEST</span>
+          <strong>{best ? `${best} BPM` : '—'}</strong>
+          <small>{best ? 'All notes green' : 'Complete a perfect take to set'}</small>
+        </div>
+      </section>
+
+      <section className="practice-grid">
+        <div className="main-panel panel">
+          <div className="panel-head">
+            <div>
+              <div className="eyebrow">EXERCISE 01</div>
+              <h2>C major scale</h2>
+              <p>One octave · Ascending &amp; descending · Quarter notes</p>
+            </div>
+            <span className="level-tag">FOUNDATION</span>
+          </div>
+
+          <div className="controls">
+            <div className="tempo-control">
+              <div className="control-label">
+                <span>TEMPO</span>
+                <strong>
+                  {tempo} <small>BPM</small>
+                </strong>
+              </div>
+              <input
+                aria-label="Tempo"
+                type="range"
+                min="50"
+                max="180"
+                step="1"
+                value={tempo}
+                disabled={running}
+                onChange={event => setTempo(Number(event.target.value))}
+              />
+              <div className="range-labels">
+                <span>50</span>
+                <span>180 BPM</span>
+              </div>
+            </div>
+            <div className="pitch-toggle">
+              <span className="control-caption">SCORE DISPLAY</span>
+              <div className="segmented">
+                <button
+                  className={written ? 'selected' : ''}
+                  onClick={() => setWritten(true)}
+                  disabled={running}
+                >
+                  Written
+                </button>
+                <button
+                  className={!written ? 'selected' : ''}
+                  onClick={() => setWritten(false)}
+                  disabled={running}
+                >
+                  Concert
+                </button>
+              </div>
+              <small>{written ? 'B♭ trumpet · sounds a whole step lower' : 'Actual sounding pitch'}</small>
+            </div>
+            <div className="metronome-control">
+              <span className="control-caption">CLICK TRACK</span>
+              <label className="metronome-option">
+                <input
+                  type="checkbox"
+                  checked={metronomeOn}
+                  onChange={event => toggleMetronome(event.target.checked)}
+                />
+                Metronome
+              </label>
+              <small>{metronomeOn ? 'On · accent beat 1' : 'Off'}</small>
+            </div>
+          </div>
+
+          <div className="score-head">
+            <span>NOTATION</span>
+            <span>
+              {written ? 'C MAJOR · WRITTEN' : 'B♭ MAJOR · CONCERT'} <b>·</b> 4/4
+            </span>
+          </div>
+          <Score
+            exercise={C_MAJOR_SCALE}
+            mode={written ? 'written' : 'concert'}
+            activeIndex={effectiveActive}
+            marks={marks}
+          />
+          <div className="debug-note">
+            <label>
+              Current note (debug) <b>{debugIndex < 0 ? '—' : debugIndex + 1}</b>
+            </label>
+            <input
+              aria-label="Current note (debug)"
+              type="range"
+              min="-1"
+              max={events.length - 1}
+              step="1"
+              value={debugIndex}
+              onChange={event => setDebugIndex(Number(event.target.value))}
+            />
+            <button onClick={() => setDebugIndex(-1)}>Clear</button>
+          </div>
+          <div className="score-footer">
+            <span>
+              <i className="dot gold" /> CURRENT NOTE
+            </span>
+            <span>
+              {phase === 'playing'
+                ? `${active + 1} / ${events.length}`
+                : phase === 'countin'
+                  ? `COUNT-IN · ${count}`
+                  : `${events.length} NOTES`}
+            </span>
+          </div>
+
+          <div className="action-row">
+            {phase === 'idle' || phase === 'done' ? (
+              <button className="primary-btn" onClick={start}>
+                ▶ &nbsp; {phase === 'done' ? 'PRACTISE AGAIN' : 'START EXERCISE'}
+              </button>
+            ) : (
+              <button className="primary-btn active-btn" onClick={stop}>
+                ■ &nbsp; FINISH SESSION
+              </button>
+            )}
+            <span className="start-hint">
+              {phase === 'idle'
+                ? '1-bar count-in · Microphone required'
+                : phase === 'countin'
+                  ? `Get ready · ${count} beats`
+                  : 'Listening · play the scale steadily'}
+            </span>
+          </div>
+          {error && <div className="error-msg">{error}</div>}
+        </div>
+
+        <aside className="side-column">
+          <div className="tuner-panel panel">
+            <div className="side-head">
+              <div>
+                <div className="eyebrow">LIVE INPUT</div>
+                <h3>Precision tuner</h3>
+              </div>
+              <span className={`mic-status ${mic}`}>
+                {mic === 'on' ? '● LIVE' : mic === 'error' ? '● ERROR' : '○ OFF'}
+              </span>
+            </div>
+            <div className="tuner-note">
+              <strong>{display?.note ?? '—'}</strong>
+              <span>{frames ? `${shownCents > 0 ? '+' : ''}${shownCents} cents` : 'Play a note'}</span>
+            </div>
+            <div className="needle-wrap">
+              <div className="needle-track">
+                <span className="tick t1" />
+                <span className="tick t2" />
+                <span className="tick center" />
+                <span className="tick t4" />
+                <span className="tick t5" />
+                <div
+                  className="needle"
+                  style={{ left: `${Math.max(3, Math.min(97, 50 + (shownCents / 50) * 45))}%` }}
+                />
+              </div>
+              <div className="needle-labels">
+                <span>−50</span>
+                <span>IN TUNE</span>
+                <span>+50</span>
+              </div>
+            </div>
+            <div className="frequency">
+              <span>FREQUENCY</span>
+              <strong>{frames ? `${frames.frequency.toFixed(1)} Hz` : '— Hz'}</strong>
+            </div>
+            <div className="tuner-foot">
+              A4 = 440 Hz <span>·</span> {written ? 'Written pitch view' : 'Concert pitch view'}
+            </div>
+            {mic !== 'on' && (
+              <button className="mic-btn" onClick={enableMic}>
+                ENABLE MICROPHONE
+              </button>
+            )}
+          </div>
+
+          <div className="guide-panel panel">
+            <div className="eyebrow">SCORING GUIDE</div>
+            <h3>What we measure</h3>
+            <div className="guide-row">
+              <i className="dot green" />
+              <div>
+                <b>Pitch accuracy</b>
+                <small>±15¢ green · ±35¢ amber</small>
+              </div>
+            </div>
+            <div className="guide-row">
+              <i className="dot blue" />
+              <div>
+                <b>Rhythm accuracy</b>
+                <small>±40 ms green · ±100 ms amber</small>
+              </div>
+            </div>
+            <div className="guide-note">
+              A personal best is saved only when every note is green in both measures.
+            </div>
+            <label className="restart-option">
+              <input
+                type="checkbox"
+                checked={restartOnMistake}
+                onChange={event => setRestartOnMistake(event.target.checked)}
+                disabled={running}
+              />{' '}
+              Restart-on-mistake mode <small>Experimental · default continues</small>
+            </label>
+          </div>
+        </aside>
+      </section>
+
+      {last && (
+        <section className="results panel">
+          <div className="panel-head">
+            <div>
+              <div className="eyebrow">SESSION COMPLETE</div>
+              <h2>{last.allGreen ? 'Excellent performance' : 'Practice results'}</h2>
+              <p>
+                {new Date(last.date).toLocaleString()} · {last.tempo} BPM
+              </p>
+            </div>
+            <span className={`result-badge ${last.allGreen ? 'perfect' : ''}`}>
+              {last.allGreen ? 'PERSONAL BEST ELIGIBLE' : 'KEEP PRACTISING'}
+            </span>
+          </div>
+          <div className="kpi-grid">
+            <div className="kpi">
+              <span>PITCH GREEN</span>
+              <strong>
+                {last.pitchGreen}
+                <small>/{events.length}</small>
+              </strong>
+              <div className="kpi-bar">
+                <i style={{ width: `${(last.pitchGreen / events.length) * 100}%` }} />
+              </div>
+            </div>
+            <div className="kpi">
+              <span>RHYTHM GREEN</span>
+              <strong>
+                {last.rhythmGreen}
+                <small>/{events.length}</small>
+              </strong>
+              <div className="kpi-bar">
+                <i style={{ width: `${(last.rhythmGreen / events.length) * 100}%` }} />
+              </div>
+            </div>
+            <div className="kpi">
+              <span>AVG. PITCH DEVIATION</span>
+              <strong>
+                {last.pitchAvg}
+                <small>¢</small>
+              </strong>
+            </div>
+            <div className="kpi">
+              <span>AVG. ONSET DEVIATION</span>
+              <strong>
+                {last.rhythmAvg}
+                <small>ms</small>
+              </strong>
+            </div>
+          </div>
+          <div className="note-results">
+            <div className="table-head">
+              <span>NOTE</span>
+              <span>PLAYED</span>
+              <span>PITCH</span>
+              <span>ONSET</span>
+              <span>RHYTHM</span>
+            </div>
+            {last.notes.map((n, i) => (
+              <div className="note-row" key={i}>
+                <b>
+                  {i + 1}. {written ? spellingLabel(events[i].written) : n.target}
+                </b>
+                <span>{n.played ?? '—'}</span>
+                <span className={`status-text ${n.pitchStatus}`}>
+                  {n.cents === null ? 'Missed' : `${n.cents > 0 ? '+' : ''}${n.cents}¢`}
+                </span>
+                <span>{n.onsetMs === null ? '—' : `${n.onsetMs > 0 ? '+' : ''}${n.onsetMs} ms`}</span>
+                <span className={`status-text ${n.rhythmStatus}`}>{n.rhythmStatus}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="history panel">
+        <div className="panel-head">
+          <div>
+            <div className="eyebrow">YOUR PRACTICE LOG</div>
+            <h2>Recent sessions</h2>
+          </div>
+          <span className="private-tag">PRIVATE · STORED ON THIS DEVICE</span>
+        </div>
+        {history.length === 0 ? (
+          <p className="empty-history">
+            Your completed sessions will appear here. Record a take to start tracking progress.
+          </p>
+        ) : (
+          <div className="history-list">
+            {history.map(h => (
+              <div className="history-row" key={h.id}>
+                <span>{new Date(h.date).toLocaleDateString()}</span>
+                <b>{h.tempo} BPM</b>
+                <span>Pitch {h.pitchGreen}/{events.length}</span>
+                <span>Rhythm {h.rhythmGreen}/{events.length}</span>
+                <span className={h.allGreen ? 'status-text green' : 'status-text orange'}>
+                  {h.allGreen ? 'Perfect' : 'In progress'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <footer>
+        BRASSLAB <span>·</span> LOCAL-FIRST PRACTICE TOOL <span>·</span> RECORDINGS AND RESULTS STAY IN YOUR BROWSER
+      </footer>
+    </main>
+  );
 }

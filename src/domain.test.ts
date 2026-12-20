@@ -52,6 +52,11 @@ describe('C_MAJOR_SCALE', () => {
     expect(C_MAJOR_SCALE.events.map(e => expectedOnsetMs(e, C_MAJOR_SCALE))).toEqual([...Array(15).keys()].map(i => i * 600));
     expect(totalBeats(C_MAJOR_SCALE)).toBe(16);
   });
+
+  it('accepts a selected tempo override without changing the exercise', () => {
+    expect(beatDurationMs(C_MAJOR_SCALE, 120)).toBe(500);
+    expect(expectedOnsetMs(C_MAJOR_SCALE.events[4], C_MAJOR_SCALE, 120)).toBe(2000);
+  });
 });
 
 describe('spelling helpers', () => {

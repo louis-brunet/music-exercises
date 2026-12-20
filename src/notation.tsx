@@ -62,8 +62,12 @@ export function Score({exercise,mode,activeIndex,marks=[]}:{exercise:Exercise;mo
   const viewport=el.parentElement;
   if(viewport){
    const note=activeIndex>=0?eventNotes[activeIndex]:undefined;
-   if(note&&svg)viewport.scrollLeft=Math.max(0,note.getAbsoluteX()*(svg.getBoundingClientRect().width/WIDTH)-viewport.clientWidth*0.45);
-   else viewport.scrollLeft=0;
+   if(note&&svg){
+    const left=Math.max(0,note.getAbsoluteX()*(svg.getBoundingClientRect().width/WIDTH)-viewport.clientWidth*0.45);
+    viewport.scrollTo({left,behavior:'smooth'});
+   }else{
+    viewport.scrollTo({left:0,behavior:'auto'});
+   }
   }
  },[exercise,mode,activeIndex,marks]);
  return <div className="score-viewport"><div ref={host}/></div>;
