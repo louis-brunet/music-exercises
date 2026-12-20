@@ -740,6 +740,45 @@ The user cannot test with the trumpet right now and defers Task 5's manual test 
 - Risks that only live playing can confirm: (a) pYIN frame-level cents vs the old note-median may feel slightly different on real takes (≤ 6¢ shift on fixtures, intended attack/scoop exclusion); (b) the 100 ms edge skip assumes real trumpet notes ≥ ~200 ms behave like the fixtures — very short/staccato real notes keep a smaller but non-empty window by design; (c) latency/rhythm-threshold calibration remains deferred (backlog below) and interacts with any subjective "feels harsher/looser" feedback; (d) degenerate-input minors (matched-but-unmeasurable rows showing `Missed` wording) are unobserved in real use.
 - When the user returns to it: run the manual test script in the Task 5 section above plus the Task 6 script; fold findings into the deferred calibration pass rather than re-opening Task 5 in isolation.
 
+## Task 6 — Results, personal best, local history
+
+**Status:** planned; implementation delegated. Task 5's manual trumpet validation is deferred until after this task (user decision above), so Task 6's manual script also waits and the two scripts run together afterwards.
+
+**Locked design (spec Task 6 on the current UI):**
+
+1. **Two independent score marks per note (annotated score).** `marks` becomes per-note `{ pitch, rhythm }` statuses derived from `last.notes` (`start()` already clears `last`, so runs show no marks). The Score renders note-head fill = pitch status colour (existing `STATUS` map) and a small filled dot below the staff under each note = rhythm status colour. VexFlow 5 has no `fillCircle`; the verified path is `ctx.beginPath(); ctx.arc(note.getAbsoluteX(), stave.getYForLine(4) + ~18, 3.5, 0, 2π, false); ctx.fill()` with `setFillStyle` first (beginPath/arc/fill/getYForLine all in the shipped types). `'missing'` rhythm uses the red family, consistent with the table's missing status. The score footer gains a small legend when marks are present: head = pitch · dot = rhythm.
+2. **Note table per spec:** columns NOTE (target) / PLAYED / CENTS / ONSET / PITCH / RHYTHM — cents coloured by `pitchStatus`, onset by `rhythmStatus` (`.status-text` classes), status words in their own columns. `cents === null` shows `—` (this also resolves the Task 5 recorded minor: a matched-but-unmeasurable or missing note no longer shows the `Missed` wording in the cents cell; its PITCH column shows `red` truthfully).
+3. **KPIs from one pure source.** New `src/results.ts`: `summarizeTake(rows, tempoBpm)` → `TakeSummary { pitch: {green, orange, red}, rhythm: {green, orange, red, missing}, totalEvaluated, allGreen, tempoBpm }`. The KPI grid shows per-dimension count tiles, NOTES EVALUATED, TEMPO, and keeps the two average-deviation tiles; App's inline `filter(...).length` counting is replaced by the summary, so KPIs reconcile with the rendered rows by construction.
+4. **PB rule exact, single source.** `qualifiesForPersonalBest(summary, existingBestBpm)` in `results.ts`: `summary.allGreen && (existingBestBpm === null || summary.tempoBpm > existingBestBpm)`. `storage.saveResult` loads the old best, derives the verdict via that helper, stores the record with `isPersonalBest`, updates the bests store only when eligible, returns `{ isPersonalBest, audioDropped }`. Badge: `NEW PERSONAL BEST` when `isPersonalBest`; `ALL GREEN` when all-green but not a new best (existing best shown nearby); else `KEEP PRACTISING` (wording kept — e2e asserts it). History rows gain a `★ PB` tag for `isPersonalBest` rows; `Perfect`/`In progress` wording kept (e2e asserts `In progress`). Bests stay keyed by a named `EXERCISE_KEY = 'c-major'` (per-exercise keying arrives with multiple exercises). Display-semantics fix: a slower all-green take no longer shows `PERSONAL BEST ELIGIBLE` (that conflated allGreen with qualification; the spec rule is both conditions).
+5. **Quota handling.** `saveResult` catches a name-based `QuotaExceededError` on the results put and retries once without the audio blob (measurements + `isPersonalBest` kept, `audioDropped: true`); a persistent failure rethrows and surfaces through the existing App error path. Firefox's differently-named quota errors are a known limitation (one-line comment). App shows a small note in the results panel when the recording was dropped.
+6. **History + clear data.** `getResults()` returns date-desc sorted results (sort moves from App to storage so it is testable; App keeps the recent-8 slice). The history panel gains a `CLEAR DATA` button → `window.confirm` → `clearData()` clears results + bests stores → state reloads (history empty, best `—`). Errors surface via the generic message.
+7. **No network; no new dependencies.** Storage tests hand-roll a fake `idb` via `vi.mock` (no fake-indexeddb package).
+
+### Files
+
+- New `src/results.ts` — `DimensionCounts`/`TakeSummary`, `summarizeTake`, `qualifiesForPersonalBest` (pure).
+- New `src/results.test.ts` — counts reconcile with rows (pitch g+o+r = total; rhythm g+o+r+missing = total); pitch/rhythm independence; `allGreen` only when every row is green in both dimensions; PB qualification: no existing best → true, higher → true, equal → false, lower → false, non-green → false regardless of tempo.
+- New `src/storage.test.ts` — `vi.mock('idb')` with a Map-based fake db (`get`/`put`/`getAll`/`clear`): save/get round-trip; best update rule (first PB stored, higher PB updates, equal/lower do not, non-allGreen never); `isPersonalBest` true only when the best actually updated; `getResults` sorted date-desc; quota retry (put with audio throws name `QuotaExceededError` → retried without audio, `audioDropped` true, record stored without audio; persistent quota rejects); `clearData` empties both stores.
+- Modify `src/storage.ts` — named `EXERCISE_KEY`; `Result.isPersonalBest?: boolean` (optional, old records load fine, no schema bump); `saveResult → { isPersonalBest, audioDropped }` with quota retry; `getResults` sorted; `clearData()`.
+- Modify `src/App.tsx` — marks memo → `{ pitch, rhythm }`; badge from the save outcome; KPI tiles from `summarizeTake`; six-column table; dropped-recording note; clear-data button; history `★ PB` tag.
+- Modify `src/notation.tsx` — marks prop `{ pitch, rhythm } | undefined`; head fill = pitch; rhythm dot via beginPath/arc/fill below `getYForLine(4)`.
+- Modify `src/style.css` — six-column table grid, KPI count chips, legend, clear button, PB tag (reuse existing classes where possible).
+- Modify `e2e/missing-notes.e2e.mjs` — rows 6–11 cells become `['—', '—', '—', 'red', 'missing']`; matched rows: cents regex on cells[1], status words on cells[3]/cells[4].
+- Modify `e2e/tuner.e2e.mjs` — `index % 4` → `% 5` (played remains span 0).
+- `e2e/slurred.e2e.mjs` unchanged (span.nth(0), badge/h2 wording kept).
+
+### Required checks
+
+`npm test`, `npm run build`, `npm run lint`, `git diff --check`, `graphify update .`, and **`npm run e2e` is required this time** (results-table structure changed; container needs `LD_LIBRARY_PATH=/tmp/opencode/pw-libs/extracted/usr/lib/x86_64-linux-gnu`).
+
+### Risks / decisions
+
+- e2e row-shape updates must land with the App change in the same commit so the suite stays runnable.
+- The fake-idb tests cover storage logic; real IndexedDB behaviour (blob stores, actual quota) is only verifiable live — the quota path is defensive and unit-faked.
+- `missing` rhythm dot uses the red family (documented default; flag if a distinct grey is preferred).
+- Old stored results without `isPersonalBest` render fine (optional field); they simply show no `★ PB` tag.
+- Task 5 + Task 6 manual scripts run together after this task (user decision recorded above).
+
 ### Manual test script (user)
 
 1. `npm run dev`, grant mic, Written mode, tempo 100, Start: tuner live through count-in/trailing rest as before; take finishes into `EVALUATING…` then results.
