@@ -1,4 +1,4 @@
-import { notes } from '@audio/pitch-pyin';
+import { notes, track } from '@audio/pitch-pyin';
 
 export const PYIN_MIN_FREQ_HZ = 130;
 export const PYIN_MAX_FREQ_HZ = 1100;
@@ -30,15 +30,37 @@ export interface PyinNote {
   clarity: number;
 }
 
-// Offline monophonic note segmentation; no clarity/RMS filter so soft slurred notes survive.
-export function analyzePcm(samples: Float32Array, sampleRate: number): PyinNote[] {
-  return notes(samples, exercisePyinOptions(sampleRate)).map((note) => ({
+export interface PyinFrame {
+  timeSec: number;
+  frequencyHz: number;
+  clarity: number;
+}
+
+export interface PyinAnalysis {
+  notes: PyinNote[];
+  frames: PyinFrame[];
+}
+
+// Offline note segmentation plus the voiced f0 track (same canonical opts, shared frame grid);
+// no clarity/RMS filter so soft slurred notes survive.
+export function analyzePcm(samples: Float32Array, sampleRate: number): PyinAnalysis {
+  const options = exercisePyinOptions(sampleRate);
+  const performed = notes(samples, options).map((note) => ({
     timeSec: note.time,
     durationSec: note.duration,
     frequencyHz: note.freq,
     midi: note.midi,
     clarity: note.clarity,
   }));
+  const tracked = track(samples, options);
+  const frames: PyinFrame[] = [];
+  for (let i = 0; i < tracked.f0.length; i++) {
+    const frequencyHz = tracked.f0[i];
+    if (frequencyHz > 0) {
+      frames.push({ timeSec: tracked.times[i], frequencyHz, clarity: tracked.prob[i] });
+    }
+  }
+  return { notes: performed, frames };
 }
 
 export interface PcmCapture {
@@ -47,11 +69,18 @@ export interface PcmCapture {
   samples: Float32Array;
 }
 
+export interface PerformedFrame {
+  timeMs: number;
+  frequencyHz: number;
+  clarity: number;
+}
+
 export interface PerformedNote {
   timeMs: number;
   frequencyHz: number;
   durationMs: number;
   clarity: number;
+  frames: PerformedFrame[];
 }
 
 export interface CaptureSlice {
@@ -76,15 +105,30 @@ export function sliceCaptureForExercise(
 }
 
 // Milliseconds relative to the expected first note (negative = early, same basis as expectedOnsetMs).
+// Each note keeps only the voiced frames inside its own half-open span; frames outside every span are dropped.
 export function performedNotes(
   notes: readonly PyinNote[],
+  frames: readonly PyinFrame[],
   startSec: number,
   exerciseStartSec: number,
 ): PerformedNote[] {
-  return notes.map((note) => ({
-    timeMs: (startSec + note.timeSec - exerciseStartSec) * 1000,
-    frequencyHz: note.frequencyHz,
-    durationMs: note.durationSec * 1000,
-    clarity: note.clarity,
+  const toMs = (timeSec: number) => (startSec + timeSec - exerciseStartSec) * 1000;
+  const mappedFrames = frames.map((frame) => ({
+    timeMs: toMs(frame.timeSec),
+    frequencyHz: frame.frequencyHz,
+    clarity: frame.clarity,
   }));
+  return notes.map((note) => {
+    const timeMs = toMs(note.timeSec);
+    const durationMs = note.durationSec * 1000;
+    return {
+      timeMs,
+      frequencyHz: note.frequencyHz,
+      durationMs,
+      clarity: note.clarity,
+      frames: mappedFrames.filter(
+        (frame) => frame.timeMs >= timeMs && frame.timeMs < timeMs + durationMs,
+      ),
+    };
+  });
 }

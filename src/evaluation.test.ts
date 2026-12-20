@@ -7,17 +7,30 @@ import {
   evaluateTake,
 } from './evaluation';
 import { buildRunnerPlan } from './runner';
-import type { PerformedNote } from './pyin';
+import type { PerformedFrame, PerformedNote } from './pyin';
 
 const tunedFrequency = (midi: number, cents = 0) => 440 * 2 ** ((midi - 69 + cents / 100) / 12);
 
+// Synthetic frames every 20 ms across the note span at one constant frequency.
+const framesAt = (startMs: number, frequencyHz: number, durationMs = 500): PerformedFrame[] => {
+  const frames: PerformedFrame[] = [];
+  for (let offsetMs = 0; offsetMs < durationMs; offsetMs += 20) {
+    frames.push({ timeMs: startMs + offsetMs, frequencyHz, clarity: 0.9 });
+  }
+  return frames;
+};
+
 const performedAt = (times: number[], cents: number[] = []): PerformedNote[] =>
-  times.map((timeMs, i) => ({
-    timeMs,
-    frequencyHz: tunedFrequency(C_MAJOR_SCALE.events[i].concertMidi, cents[i] ?? 0),
-    durationMs: 500,
-    clarity: 0.9,
-  }));
+  times.map((timeMs, i) => {
+    const frequencyHz = tunedFrequency(C_MAJOR_SCALE.events[i].concertMidi, cents[i] ?? 0);
+    return {
+      timeMs,
+      frequencyHz,
+      durationMs: 500,
+      clarity: 0.9,
+      frames: framesAt(timeMs, frequencyHz),
+    };
+  });
 
 const expectedTimes = (tempoBpm = 100) =>
   C_MAJOR_SCALE.events.map((event) => expectedOnsetMs(event, C_MAJOR_SCALE, tempoBpm));
@@ -69,7 +82,12 @@ describe('evaluateTake seam', () => {
     const times = expectedTimes(100);
     const notes = performedAt(times);
     const A4Index = C_MAJOR_SCALE.events.findIndex((event) => event.concertMidi === 69);
-    notes[A4Index] = { ...notes[A4Index], frequencyHz: 440 * 2 ** (10 / 1200) };
+    const sharpHz = 440 * 2 ** (10 / 1200);
+    notes[A4Index] = {
+      ...notes[A4Index],
+      frequencyHz: sharpHz,
+      frames: framesAt(times[A4Index], sharpHz),
+    };
     const result = evaluateTake(C_MAJOR_SCALE, notes, 100);
     expect(result.notes[A4Index].cents).toBe(10);
     expect(result.notes[A4Index].pitchStatus).toBe('green');
@@ -112,7 +130,8 @@ describe('evaluateTake seam', () => {
 
   it('classifies rhythm independently of a wrong pitch', () => {
     const notes = performedAt(expectedTimes(100));
-    notes[4] = { ...notes[4], frequencyHz: tunedFrequency(64) };
+    const wrongHz = tunedFrequency(64);
+    notes[4] = { ...notes[4], frequencyHz: wrongHz, frames: framesAt(notes[4].timeMs, wrongHz) };
     const result = evaluateTake(C_MAJOR_SCALE, notes, 100);
     expect(result.notes[4].rhythmStatus).toBe('green');
     expect(result.notes[4].pitchStatus).toBe('red');
@@ -129,5 +148,175 @@ describe('evaluateTake seam', () => {
       true,
     );
     expect(result.extras).toEqual([]);
+  });
+});
+
+describe('stable-window pitch fixtures', () => {
+  const expected = expectedTimes(100);
+
+  // One on-time note (20 ms frame cadence, 500 ms span) with a per-offset frame-cents profile.
+  const noteWithFrames = (
+    index: number,
+    frameCents: (offsetMs: number) => number,
+  ): PerformedNote => {
+    const midi = C_MAJOR_SCALE.events[index].concertMidi;
+    const frames: PerformedFrame[] = [];
+    for (let offsetMs = 0; offsetMs < 500; offsetMs += 20) {
+      frames.push({
+        timeMs: expected[index] + offsetMs,
+        frequencyHz: tunedFrequency(midi, frameCents(offsetMs)),
+        clarity: 0.9,
+      });
+    }
+    return {
+      timeMs: expected[index],
+      frequencyHz: tunedFrequency(midi),
+      durationMs: 500,
+      clarity: 0.9,
+      frames,
+    };
+  };
+
+  const takeWith = (index: number, note: PerformedNote): PerformedNote[] => {
+    const notes = performedAt(expected);
+    notes[index] = note;
+    return notes;
+  };
+
+  it('scores a fully in-tune take green', () => {
+    const result = evaluateTake(C_MAJOR_SCALE, performedAt(expected), 100);
+    expect(result.notes.every((note) => note.cents === 0 && note.pitchStatus === 'green')).toBe(
+      true,
+    );
+  });
+
+  it('classifies +30 sharp and -30 flat as orange', () => {
+    const sharp = evaluateTake(
+      C_MAJOR_SCALE,
+      takeWith(
+        2,
+        noteWithFrames(2, () => 30),
+      ),
+      100,
+    );
+    expect(sharp.notes[2]).toMatchObject({ cents: 30, pitchStatus: 'orange' });
+    const flat = evaluateTake(
+      C_MAJOR_SCALE,
+      takeWith(
+        3,
+        noteWithFrames(3, () => -30),
+      ),
+      100,
+    );
+    expect(flat.notes[3]).toMatchObject({ cents: -30, pitchStatus: 'orange' });
+  });
+
+  it('reports a wrong note as red with the cents still measured', () => {
+    const wrong = evaluateTake(
+      C_MAJOR_SCALE,
+      takeWith(
+        4,
+        noteWithFrames(4, () => -200),
+      ),
+      100,
+    );
+    expect(wrong.notes[4]).toMatchObject({
+      cents: -200,
+      pitchStatus: 'red',
+      rhythmStatus: 'green',
+    });
+  });
+
+  it('treats an absent (silent) note as missing with null cents and red pitch', () => {
+    const times = expected.filter((_, i) => i !== 6);
+    const result = evaluateTake(C_MAJOR_SCALE, performedAt(times), 100);
+    expect(result.notes[6]).toEqual({
+      detection: null,
+      onsetMs: null,
+      rawOnsetTimeMs: null,
+      rhythmStatus: 'missing',
+      cents: null,
+      pitchStatus: 'red',
+    });
+  });
+
+  it('keeps a ±25-cent vibrato green via the frame median', () => {
+    const vibrato = evaluateTake(
+      C_MAJOR_SCALE,
+      takeWith(
+        5,
+        noteWithFrames(5, (offsetMs) => 25 * Math.sin((offsetMs * Math.PI) / 80)),
+      ),
+      100,
+    );
+    expect(vibrato.notes[5].cents).toBe(0);
+    expect(vibrato.notes[5].pitchStatus).toBe('green');
+  });
+
+  it('excludes an attack scoop from the scored median', () => {
+    const scoop = (offsetMs: number) => (offsetMs <= 80 ? -300 + (offsetMs / 80) * 300 : 0);
+    const result = evaluateTake(C_MAJOR_SCALE, takeWith(7, noteWithFrames(7, scoop)), 100);
+    expect(result.notes[7].cents).toBe(0);
+    expect(result.notes[7].pitchStatus).toBe('green');
+  });
+
+  it('excludes a tail glide toward the next note', () => {
+    const glide = (offsetMs: number) => (offsetMs < 420 ? 0 : ((offsetMs - 400) / 20) * 25);
+    const result = evaluateTake(C_MAJOR_SCALE, takeWith(2, noteWithFrames(2, glide)), 100);
+    expect(result.notes[2].cents).toBe(0);
+    expect(result.notes[2].pitchStatus).toBe('green');
+  });
+
+  it('scores a matched note with too few stable frames red with null cents', () => {
+    const midi = C_MAJOR_SCALE.events[9].concertMidi;
+    const sparse: PerformedNote = {
+      timeMs: expected[9],
+      frequencyHz: tunedFrequency(midi),
+      durationMs: 500,
+      clarity: 0.9,
+      frames: [
+        { timeMs: expected[9] + 100, frequencyHz: tunedFrequency(midi), clarity: 0.9 },
+        { timeMs: expected[9] + 120, frequencyHz: tunedFrequency(midi), clarity: 0.9 },
+      ],
+    };
+    const result = evaluateTake(C_MAJOR_SCALE, takeWith(9, sparse), 100);
+    expect(result.notes[9]).toMatchObject({
+      cents: null,
+      pitchStatus: 'red',
+      rhythmStatus: 'green',
+    });
+  });
+
+  it('rounds the frame median and classifies the exact cent thresholds', () => {
+    for (const [frameCents, expectedCents, status] of [
+      [15.4, 15, 'green'],
+      [15.5, 16, 'orange'],
+      [35, 35, 'orange'],
+      [-35, -35, 'orange'],
+      [36, 36, 'red'],
+      [-36, -36, 'red'],
+    ] as const) {
+      const note = evaluateTake(
+        C_MAJOR_SCALE,
+        takeWith(
+          10,
+          noteWithFrames(10, () => frameCents),
+        ),
+        100,
+      ).notes[10];
+      expect(note.cents).toBe(expectedCents);
+      expect(note.pitchStatus).toBe(status);
+    }
+  });
+
+  it('keeps cents unchanged for a late onset', () => {
+    const late = expectedTimes(100).map((timeMs, i) => timeMs + (i === 1 ? 50 : 0));
+    const result = evaluateTake(C_MAJOR_SCALE, performedAt(late), 100);
+    expect(result.notes[1]).toMatchObject({
+      cents: 0,
+      pitchStatus: 'green',
+      rhythmStatus: 'orange',
+      onsetMs: 50,
+    });
   });
 });

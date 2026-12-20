@@ -1,7 +1,7 @@
-import type { PyinNote } from './pyin';
+import type { PyinAnalysis, PyinFrame, PyinNote } from './pyin';
 
 interface PendingRequest {
-  resolve: (notes: PyinNote[]) => void;
+  resolve: (analysis: PyinAnalysis) => void;
   reject: (error: Error) => void;
 }
 
@@ -21,6 +21,17 @@ const isPyinNotes = (value: unknown): value is PyinNote[] => {
   return (value as unknown[]).every(isPyinNote);
 };
 
+const isPyinFrame = (value: unknown): value is PyinFrame =>
+  isRecord(value) &&
+  typeof value.timeSec === 'number' &&
+  typeof value.frequencyHz === 'number' &&
+  typeof value.clarity === 'number';
+
+const isPyinFrames = (value: unknown): value is PyinFrame[] => {
+  if (!Array.isArray(value)) return false;
+  return (value as unknown[]).every(isPyinFrame);
+};
+
 // Lazy, reusable module worker wrapper: one request id -> pending promise, transferred PCM.
 export class PyinClient {
   private worker: Worker | null = null;
@@ -28,7 +39,7 @@ export class PyinClient {
   private pending = new Map<number, PendingRequest>();
   private disposed = false;
 
-  analyze(samples: Float32Array, sampleRate: number): Promise<PyinNote[]> {
+  analyze(samples: Float32Array, sampleRate: number): Promise<PyinAnalysis> {
     if (this.disposed) return Promise.reject(new Error('pYIN worker has been disposed.'));
     let worker: Worker;
     try {
@@ -38,7 +49,7 @@ export class PyinClient {
         error instanceof Error ? error : new Error('pYIN worker could not be created.'),
       );
     }
-    return new Promise<PyinNote[]>((resolve, reject) => {
+    return new Promise<PyinAnalysis>((resolve, reject) => {
       const id = this.nextId;
       this.nextId += 1;
       this.pending.set(id, { resolve, reject });
@@ -72,11 +83,11 @@ export class PyinClient {
         request.reject(new Error(data.error));
         return;
       }
-      if (!isPyinNotes(data.notes)) {
-        request.reject(new Error('pYIN worker returned invalid notes.'));
+      if (!isPyinNotes(data.notes) || !isPyinFrames(data.frames)) {
+        request.reject(new Error('pYIN worker returned invalid analysis.'));
         return;
       }
-      request.resolve(data.notes);
+      request.resolve({ notes: data.notes, frames: data.frames });
     };
     worker.onerror = (event) => {
       this.failWorker(event.message || 'pYIN worker failed.');

@@ -242,9 +242,12 @@ export default function App() {
         const exerciseStartSec = originSecRef.current + plan.exerciseStartMs / 1000;
         const slice = sliceCaptureForExercise(capture, { exerciseStartSec });
         if (slice.samples.length > 0) {
-          const pYinNotes = await getPyinClient().analyze(slice.samples, capture.sampleRate);
+          const { notes: pYinNotes, frames } = await getPyinClient().analyze(
+            slice.samples,
+            capture.sampleRate,
+          );
           if (!isMounted()) return;
-          performed = performedNotes(pYinNotes, slice.startSec, exerciseStartSec);
+          performed = performedNotes(pYinNotes, frames, slice.startSec, exerciseStartSec);
         }
       }
 

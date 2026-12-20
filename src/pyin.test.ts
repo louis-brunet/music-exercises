@@ -14,7 +14,7 @@ import {
   performedNotes,
   sliceCaptureForExercise,
 } from './pyin';
-import type { PcmCapture, PerformedNote, PyinNote } from './pyin';
+import type { PcmCapture, PerformedNote, PyinAnalysis, PyinFrame, PyinNote } from './pyin';
 import { loadRecording } from './testFixtures';
 import { TunerTracker, UNRELIABLE_READING, tunerDisplay } from './tuner';
 import type { TunerReading } from './tuner';
@@ -31,13 +31,18 @@ const slurred = loadRecording('c_major_slurred');
 const missing = loadRecording('c_major_missing_notes');
 const mismatched = loadRecording('mismatched_rhythm');
 
-const tonguedNotes = analyzePcm(tongued.samples, tongued.sampleRate);
-const slurredNotes = analyzePcm(slurred.samples, slurred.sampleRate);
-const missingNotes = analyzePcm(missing.samples, missing.sampleRate);
-const mismatchedNotes = analyzePcm(mismatched.samples, mismatched.sampleRate);
+const tonguedAnalysis = analyzePcm(tongued.samples, tongued.sampleRate);
+const slurredAnalysis = analyzePcm(slurred.samples, slurred.sampleRate);
+const missingAnalysis = analyzePcm(missing.samples, missing.sampleRate);
+const mismatchedAnalysis = analyzePcm(mismatched.samples, mismatched.sampleRate);
 
-const tune = (notes: readonly PyinNote[], startSec = 0, exerciseStartSec = 0): PerformedNote[] =>
-  performedNotes(notes, startSec, exerciseStartSec);
+const tonguedNotes = tonguedAnalysis.notes;
+const slurredNotes = slurredAnalysis.notes;
+const missingNotes = missingAnalysis.notes;
+const mismatchedNotes = mismatchedAnalysis.notes;
+
+const tune = (analysis: PyinAnalysis, startSec = 0, exerciseStartSec = 0): PerformedNote[] =>
+  performedNotes(analysis.notes, analysis.frames, startSec, exerciseStartSec);
 
 describe('pYIN canonical options', () => {
   it('pins the fixture analysis options and defaults', () => {
@@ -54,9 +59,9 @@ describe('pYIN canonical options', () => {
     expect(CAPTURE_PRE_ROLL_SEC).toBe(0.25);
   });
 
-  it('returns no notes for empty or very short input', () => {
-    expect(analyzePcm(new Float32Array(0), 48000)).toEqual([]);
-    expect(analyzePcm(new Float32Array(1000), 48000)).toEqual([]);
+  it('returns no notes or frames for empty or very short input', () => {
+    expect(analyzePcm(new Float32Array(0), 48000)).toEqual({ notes: [], frames: [] });
+    expect(analyzePcm(new Float32Array(1000), 48000)).toEqual({ notes: [], frames: [] });
   });
 });
 
@@ -105,7 +110,7 @@ describe('offline pYIN on real recording fixtures', () => {
     ]);
 
     const exerciseStartSec = missingNotes[0].timeSec;
-    const evaluation = evaluateTake(C_MAJOR_SCALE, tune(missingNotes, 0, exerciseStartSec), 100);
+    const evaluation = evaluateTake(C_MAJOR_SCALE, tune(missingAnalysis, 0, exerciseStartSec), 100);
     expect(evaluation.notes).toHaveLength(15);
     const missingIndices = evaluation.notes.flatMap((note, i) =>
       note.rhythmStatus === 'missing' ? [i] : [],
@@ -116,8 +121,13 @@ describe('offline pYIN on real recording fixtures', () => {
       evaluation.notes.flatMap((note, i) => (note.rhythmStatus === 'missing' ? [] : [i])),
     ).toEqual([0, 1, 2, 3, 4, 11, 12, 13, 14]);
     evaluation.notes.forEach((note, i) => {
-      if (note.rhythmStatus === 'missing') return;
+      if (note.rhythmStatus === 'missing') {
+        expect(note.cents).toBeNull();
+        expect(note.pitchStatus).toBe('red');
+        return;
+      }
       expect(note.detection).not.toBeNull();
+      expect(note.cents).not.toBeNull();
       if (!note.detection) throw new Error('expected matched detection');
       expect(roundedMidi(note.detection.frequencyHz)).toBe(EXPECTED_CONCERT_MIDI[i]);
     });
@@ -130,12 +140,63 @@ describe('offline pYIN on real recording fixtures', () => {
     expect(midis.some((midi) => !EXPECTED_CONCERT_CLASSES.has(midi))).toBe(true);
 
     const exerciseStartSec = mismatchedNotes[0].timeSec;
-    const evaluation = evaluateTake(C_MAJOR_SCALE, tune(mismatchedNotes, 0, exerciseStartSec), 100);
+    const evaluation = evaluateTake(
+      C_MAJOR_SCALE,
+      tune(mismatchedAnalysis, 0, exerciseStartSec),
+      100,
+    );
     expect(evaluation.notes).toHaveLength(15);
     expect(evaluation.notes.some((note) => note.rhythmStatus === 'missing')).toBe(true);
     expect(evaluation.extras.length).toBeGreaterThan(0);
     expect(evaluation.notes.some((note) => note.pitchStatus !== 'green')).toBe(true);
     expect(evaluation.notes.some((note) => note.rhythmStatus !== 'green')).toBe(true);
+  });
+});
+
+describe('voiced frames and stable-window cents on fixtures', () => {
+  it('produces a substantive voiced track and attaches frames to every note', () => {
+    // Real count is 1429 voiced frames of 2037; the slurred take reaches ~1511.
+    expect(tonguedAnalysis.frames.length).toBeGreaterThan(1400);
+    const performed = tune(tonguedAnalysis, 0, tonguedNotes[0].timeSec);
+    expect(performed).toHaveLength(15);
+    expect(performed.every((note) => note.frames.length >= 3)).toBe(true);
+  });
+
+  it('scores stable-window cents within the documented intonation ranges', () => {
+    const evaluation = evaluateTake(
+      C_MAJOR_SCALE,
+      tune(tonguedAnalysis, 0, tonguedNotes[0].timeSec),
+      100,
+    );
+    // Concert D4 (index 2) and A4 (index 8) sit flat on this take (README: -44 / -50 cents).
+    const d4Cents = evaluation.notes[2].cents;
+    const a4Cents = evaluation.notes[8].cents;
+    expect(d4Cents).not.toBeNull();
+    expect(a4Cents).not.toBeNull();
+    if (d4Cents === null || a4Cents === null) throw new Error('expected stable cents');
+    expect(d4Cents).toBeGreaterThanOrEqual(-55);
+    expect(d4Cents).toBeLessThanOrEqual(-35);
+    expect(a4Cents).toBeGreaterThanOrEqual(-60);
+    expect(a4Cents).toBeLessThanOrEqual(-40);
+    // The stable median stays close to the pYIN note's own median frequency.
+    const noteFreqCents = (i: number) =>
+      Math.round(
+        (hzToPitch(tonguedNotes[i].frequencyHz, C_MAJOR_SCALE.tuningHz).midi -
+          EXPECTED_CONCERT_MIDI[i]) *
+          100,
+      );
+    expect(Math.abs(d4Cents - noteFreqCents(2))).toBeLessThanOrEqual(15);
+    expect(Math.abs(a4Cents - noteFreqCents(8))).toBeLessThanOrEqual(15);
+  });
+
+  it('keeps non-null cents on the soft slurred C4', () => {
+    const evaluation = evaluateTake(
+      C_MAJOR_SCALE,
+      tune(slurredAnalysis, 0, slurredNotes[0].timeSec),
+      100,
+    );
+    expect(evaluation.notes[13].detection).not.toBeNull();
+    expect(evaluation.notes[13].cents).not.toBeNull();
   });
 });
 
@@ -183,7 +244,7 @@ describe('capture slicing and note time mapping', () => {
     const slice = sliceCaptureForExercise(capture, { exerciseStartSec: 3 });
     expect(slice.samples).toHaveLength(0);
     expect(slice.startSec).toBe(1);
-    expect(performedNotes([], slice.startSec, 3)).toEqual([]);
+    expect(performedNotes([], [], slice.startSec, 3)).toEqual([]);
   });
 
   it('maps covered notes to exercise-start-relative milliseconds', () => {
@@ -203,12 +264,25 @@ describe('capture slicing and note time mapping', () => {
         clarity: 0.8,
       },
     ];
-    const mapped = performedNotes(notes, 2.75, 3);
+    const frames: PyinFrame[] = [
+      { timeSec: 0.05, frequencyHz: 233.08, clarity: 0.9 },
+      { timeSec: 0.15, frequencyHz: 233.08, clarity: 0.85 },
+      { timeSec: 0.7, frequencyHz: 466.16, clarity: 0.8 },
+      { timeSec: 0.95, frequencyHz: 466.16, clarity: 0.8 },
+    ];
+    const mapped = performedNotes(notes, frames, 2.75, 3);
     expect(mapped).toHaveLength(2);
     expect(mapped[0].timeMs).toBeCloseTo(-150, 6);
     expect(mapped[0]).toMatchObject({ frequencyHz: 233.08, durationMs: 500, clarity: 0.9 });
     expect(mapped[1].timeMs).toBeCloseTo(250, 6);
     expect(mapped[1]).toMatchObject({ frequencyHz: 466.16, durationMs: 400, clarity: 0.8 });
+    // Frames inside a note's half-open span attach to that note only; the rest are dropped.
+    expect(mapped[0].frames).toHaveLength(1);
+    expect(mapped[0].frames[0].timeMs).toBeCloseTo(-100, 6);
+    expect(mapped[0].frames[0]).toMatchObject({ frequencyHz: 233.08, clarity: 0.85 });
+    expect(mapped[1].frames).toHaveLength(1);
+    expect(mapped[1].frames[0].timeMs).toBeCloseTo(450, 6);
+    expect(mapped[1].frames[0]).toMatchObject({ frequencyHz: 466.16, clarity: 0.8 });
   });
 });
 

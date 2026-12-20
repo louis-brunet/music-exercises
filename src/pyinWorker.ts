@@ -1,5 +1,5 @@
 import { analyzePcm } from './pyin';
-import type { PyinNote } from './pyin';
+import type { PyinFrame, PyinNote } from './pyin';
 
 interface AnalyzeRequest {
   id: number;
@@ -10,6 +10,7 @@ interface AnalyzeRequest {
 interface AnalyzeResponse {
   id: number;
   notes?: PyinNote[];
+  frames?: PyinFrame[];
   error?: string;
 }
 
@@ -35,8 +36,8 @@ scope.onmessage = (event: MessageEvent<unknown>) => {
   const data = event.data;
   if (!isRequest(data)) return;
   try {
-    const notes = analyzePcm(data.samples, data.sampleRate);
-    scope.postMessage({ id: data.id, notes });
+    const { notes, frames } = analyzePcm(data.samples, data.sampleRate);
+    scope.postMessage({ id: data.id, notes, frames });
   } catch (error) {
     scope.postMessage({
       id: data.id,
