@@ -289,3 +289,160 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 **Sensitivity follow-up (`3b91ee4` → next commit):** user asked for a further ~50–75% sensitivity step after real testing. Calibration: `ANALYSIS_GAIN` 3 → 4.5, `MIN_RMS` 0.003 → 0.0018 (combined pre-gain threshold 0.001 → 0.0004), `YIN_CMND_THRESHOLD` 0.3 → 0.35, `PITCH_CLARITY_THRESHOLD` 0.7 → 0.65 (aligned), `ANALYSER_FFT_SIZE` named 4096. Tracker constants exported with tradeoff comments. Noise rejection still has margin in synthetic tests (white-noise CMND ~0.95, noise-dominated tone ~0.77 vs 0.35 threshold). 65 tests pass, build/lint clean. Calibration knobs now exported/documented at `src/audio.ts` (YIN_CMND_THRESHOLD, PITCH_CLARITY_THRESHOLD, MIN_RMS, MIN/MAX_PITCH_FREQUENCY_HZ), `src/audioEngine.ts` (ANALYSIS_GAIN, ANALYSER_FFT_SIZE), `src/tuner.ts` (SMOOTHING_WINDOW, WINDOW_MAX_AGE_MS, STALE_TIMEOUT_MS, OCTAVE_JUMP_TOLERANCE_SEMITONES, OCTAVE_JUMP_CONFIRM_FRAMES, IN_TUNE_CENTS).
 
 **Final manual calibration & acceptance (`9189d9f`):** user tuned the detection constants directly during manual testing — final values: `YIN_CMND_THRESHOLD = 0.45`, `PITCH_CLARITY_THRESHOLD = 0.55`, `MIN_RMS = 0.0010` (`src/audio.ts`), `ANALYSIS_GAIN = 9.0` (`src/audioEngine.ts`). Tuner detection accepted as good enough for now; quiet low notes can still occasionally cut off when the player gets very quiet. Committed the constants (65 tests, build, lint, `git diff --check` pass; `graphify update .` run). Task 3 accepted by user. Documented deferred calibration follow-up in `docs/spec/vertical-slice-tasks.md` (Task 3 section and Deferred scope): revisit fine-tuning `ANALYSIS_GAIN`, `MIN_RMS`, `YIN_CMND_THRESHOLD`, `PITCH_CLARITY_THRESHOLD`, `STALE_TIMEOUT_MS`, smoothing and octave-suppression constants later with more real trumpet/headset/room data.
+
+## Task 4 — Rhythm capture + evaluation
+
+**Status:** planned (not implemented).
+
+### Plan
+
+**Locked decisions**
+
+- Missing-note grace: half a beat past the expected onset, then missing. A missing note is never replaced by a later note's onset and stays in the evaluated count.
+- Rhythm thresholds: `|deviation| <= 40 ms` green, `> 40` and `<= 100` orange, `> 100` red. Inclusive boundaries exactly as specified; classify the millisecond-rounded deviation so the displayed value and status always agree.
+- Input latency: do not silently shift timings. Deviations stay truthful to the count-in clock. Expose an explicit optional `latencyOffsetMs` (default `0`; positive = detected audio is late, so it is subtracted from detected onset times) in the evaluator options for a future calibration step. No calibration UI in Task 4; calibration flow is deferred.
+- Rhythm is independent of pitch: classification never depends on the played pitch. Pitch confirmation only guards against noise/non-note sounds; a confident wrong pitch still confirms a rhythmic onset. Existing pitch rows (median cents, 15/35 thresholds, statuses) keep working as today for Task 4.
+- Capture, then evaluate: capture timestamped frames/detections on the audio clock during the take; run pure onset detection and a pure rhythm evaluator after finish. Replay fixtures cover on-time, early, late, missing, and extra.
+- Extras are flagged in results and never affect personal-best eligibility in v1. Missing notes are not green, so they already prevent PB.
+
+**Files**
+
+- Create `src/take.ts` — captured take stream types, frame/observation shape, named capture constants, and pure helpers for short-window RMS and normalised spectral flux.
+- Create `src/take.test.ts` — synthetic-buffer tests for the capture helpers.
+- Create `src/rhythm.ts` — pure onset detection over captured frames, rhythm thresholds/classification, onset-to-expected-note assignment, missing/extra handling, latency offset option.
+- Create `src/rhythm.test.ts` — threshold boundary tests, replay fixtures for the evaluator, synthetic frame-stream fixtures for onset detection.
+- Modify `src/App.tsx` — capture frames during the take, remove the old `noteOnsets`/`noteSeen` beat-window onset logic, run `detectOnsets` + `evaluateRhythm` in `finish()`, build rows from evaluator output, remove `999` sentinels, keep PB/allGreen sane, minimal missing/extra display and optional minimal debug readout.
+- Modify `src/storage.ts` — add optional `extraOnsetsMs?: number[]` to `Result`; allow `pitchAvg`/`rhythmAvg` to be `number | null` so an all-missing dimension is not a fake number.
+- Modify `src/style.css` — style `.status-text.missing` and any minimal extra/debug summary using existing results/debug styles.
+- Update this log after implementation; run `graphify update .` after code changes. No new dependencies.
+
+**Capture stream and module boundaries**
+
+- `src/take.ts` owns the captured observation stream shared by rhythm (Task 4) and pitch (Task 5). It does not own scoring rules.
+  - `PitchObservation = { frequencyHz: number; midi: number; clarity: number }` (concert domain; `midi` is the unrounded `hzToPitch` MIDI).
+  - `TakeFrame = { timeMs: number; rms: number; flux: number; pitch: PitchObservation | null }`.
+  - `TakeStream = { frames: TakeFrame[] }`.
+  - `timeMs` is milliseconds on the `AudioContext.currentTime` clock relative to exercise start: `0` is the expected onset of beat 0 (the first exercise note), negative during the count-in, positive through notes and trailing rest. It is the same basis as `expectedOnsetMs(event, exercise, tempoBpm)` and `plan.displayOnsetsMs - plan.exerciseStartMs`, so evaluators and fixtures do not need to know the count-in length. Capture starts at run start (count-in beat 0) and runs through the trailing rest until finish; pre-origin lead frames are omitted.
+  - One audio clock only: frame time is computed from `ctx.currentTime` and `originSecRef`/`plan.exerciseStartMs`; rAF timestamps are never used for timing.
+- Capture helpers in `take.ts` (pure, unit-tested):
+  - Short-window RMS over the tail of the analyser time-domain buffer: `ONSET_RMS_WINDOW_SAMPLES = 1024` (~21 ms at 48 kHz), so the energy sample reflects the recent audio rather than the whole 4096-sample (~85 ms) buffer. Constant named/exported with a trade-off comment.
+  - Spectral flux from `analyser.getFloatFrequencyData` over bins up to `ONSET_FLUX_MAX_HZ = 8000` (trumpet harmonics; ignores ultrasonic noise and saves work). Convert dB bins to linear magnitudes, compute normalised positive change `sum(max(0, cur - prev)) / (sum(cur) + sum(prev) + epsilon)` (bounded 0..1, self-scaling with volume); first frame returns 0 and initialises the previous spectrum so no spurious onset is created. One previous-magnitude buffer reused per take, no per-frame allocations.
+- Capture cadence in `App.tsx`'s existing running loop (count-in and playing, including trailing rest):
+  - Every rAF tick (~16 ms): read the analyser time-domain buffer once, compute `rms`; read frequency data and compute `flux`; append a `TakeFrame` with `pitch: null` unless a pitch analysis is due this tick.
+  - Pitch analysis stays throttled to the existing ~45 ms interval (`PITCH_ANALYSIS_INTERVAL_MS = 45`, named) and still runs YIN `detectPitch` over the full 4096-sample buffer, feeding the existing tuner tracker with the same inputs so tuner behaviour/cadence is unchanged. When due, store the detection in that frame's `pitch` field (or `null` when `detectPitch` returns null). Pitch is used for confirmation and later Task 5 scoring, never for the onset timestamp.
+- Timing resolution and trade-offs: the ±40 ms green band is tight relative to the old 45 ms pitch cadence and 4096-sample window, so onset timing comes from the ~16 ms energy/flux frames with a ~21 ms RMS tail window, while YIN stays at 45 ms/4096 for pitch accuracy and CPU. Expected per-frame timing noise is roughly one rAF frame plus window smear; no interpolation or magic subtraction is applied. Pitch confirmation has three analysis opportunities within ~150 ms after a rise. CPU cost is one extra buffer read, a 1024-sample RMS, and a limited-band flux per tick plus the existing YIN cadence; still no AudioWorklet/worker/new dependency. Memory is ~60 frames/s × 12 s (~720 small objects); raw audio samples are not stored (the existing `MediaRecorder` Blob is unchanged).
+- Pure post-take detection is intentional: frames carry raw signal features + detections; `detectOnsets` runs over them after finish, so onset behaviour is replayable/testable without synthesising microphone audio in product code. Task 5 can reuse the exact same `TakeStream` (frame pitch observations inside each note window) without changing capture.
+
+**Onset detection (`src/rhythm.ts`, pure)**
+
+- Signature: `detectOnsets(frames: TakeFrame[], options?: OnsetDetectionOptions): DetectedOnset[]` where `DetectedOnset = { timeMs: number }` (same exercise-start-relative audio-clock basis). Options/thresholds have exported named defaults (starting values below, tuned as needed during manual trumpet testing, mirroring Task 3's calibration style).
+- Starting defaults (all exported, commented with raise/lower trade-offs):
+  - `ONSET_RMS_FLOOR = MIN_RMS` (reuse the post-gain floor scale from `audio.ts`; adaptive baseline handles room noise above it).
+  - `ONSET_BASELINE_WINDOW_MS = 300`, `ONSET_RMS_RISE_RATIO = 2.5`, `ONSET_FLUX_FLOOR = 0.02`, `ONSET_FLUX_RISE_RATIO = 3`.
+  - `PITCH_CONFIRM_MS = 180`, `ONSET_REFRACTORY_MS = 120` (minimum gap; below the 333 ms beat at 180 BPM).
+- Algorithm:
+  1. For each frame, compute rolling baselines as medians of previous frames within `ONSET_BASELINE_WINDOW_MS` (exclude the current frame; if there is no history, do not trigger).
+  2. Raw candidate when either:
+     - energy rise: `rms >= max(ONSET_RMS_FLOOR, baselineRms * ONSET_RMS_RISE_RATIO)`; or
+     - spectral-flux rise: `rms >= ONSET_RMS_FLOOR` and `flux >= max(ONSET_FLUX_FLOOR, baselineFlux * ONSET_FLUX_RISE_RATIO)`.
+       Energy catches normal tongued attacks from quiet; flux catches legato/pitch transitions where total loudness stays high without a silence gap.
+  3. Confirm each candidate by pitch: accept only if some frame in `[candidate.timeMs, candidate.timeMs + PITCH_CONFIRM_MS]` has a non-null `pitch` (confident YIN detection within the existing frequency/clarity gates). Do not check it against the expected note — a wrong pitch still counts as a rhythmic onset. Reject candidates with no confident pitch in the window (noise clicks, taps, room bumps).
+  4. Hysteresis/refractory: sort confirmed candidates and keep the earliest, dropping any within `ONSET_REFRACTORY_MS` of the kept onset. This suppresses duplicate rising frames from one attack. Sustained note tails/bleed produce no fresh rise relative to the adapted baseline and no flux spike, so they do not create onsets.
+  5. Onset timestamp is the raw candidate frame's audio-clock time of the energy/flux rise (not the later first confident pitch). No hidden fixed shift is subtracted; latency handling belongs only to the evaluator's explicit offset.
+- This replaces the old "first detected pitch in the current beat window" (`floor(elapsed/beatMs)` + `noteOnsets[idx]`) behaviour entirely; detection is not tied to expected beat windows and can therefore report late, missing, and extra onsets truthfully.
+- Known v1 limitations to note in comments/plan: a legato repeated same-pitch note at constant loudness (no energy rise, little flux change) is not reliably detected; the C major scale has no adjacent repeated pitch. Strong vibrato could produce flux spikes; adaptive baseline, ratio, refractory, and pitch confirmation are the guards and thresholds are calibrated manually. Background-tab rAF throttling pauses frames (existing architecture limitation; AudioWorklet is deferred).
+
+**Rhythm evaluator (`src/rhythm.ts`, pure)**
+
+- Signature:
+
+  ```ts
+  evaluateRhythm(
+    exercise: Exercise,
+    onsets: DetectedOnset[], // exercise-start-relative ms, same clock as TakeFrame.timeMs
+    tempoBpm = exercise.tempoBpm,
+    options?: { latencyOffsetMs?: number }, // default 0
+  ): RhythmEvaluation
+  ```
+
+  `expectedOnsetMs(event, exercise, tempoBpm)` supplies every expected time (no `index * beatMs`, no fixed `/15`/note count assumptions); `beatDurationMs(exercise, tempoBpm)` supplies the beat for grace. Tests can pass a custom exercise/tempo/event onset schedule.
+
+- Types: `RhythmStatus = 'green' | 'orange' | 'red' | 'missing'`; `RhythmNoteResult = { onsetMs: number | null; rawOnsetTimeMs: number | null; status: RhythmStatus }`; `RhythmEvaluation = { notes: RhythmNoteResult[]; extraOnsetsMs: number[] }`. `onsetMs` is the signed deviation `detected - expected` (positive = late, negative = early), rounded to whole milliseconds after applying latency offset; `rawOnsetTimeMs` is the unadjusted detected onset time relative to exercise start (null when missing) for debug/replay; `extraOnsetsMs` lists latency-adjusted onset times (relative to exercise start) not assigned to any expected note.
+- Classification constants: `RHYTHM_GREEN_MS = 40`, `RHYTHM_ORANGE_MS = 100`, `MISSING_GRACE_BEATS = 0.5`; helper classifies `abs(roundedDeviation) <= 40` green, `<= 100` orange, else red.
+- Assignment honoring half-beat grace:
+  - `halfBeatMs = beatDurationMs(exercise, tempoBpm) * MISSING_GRACE_BEATS`.
+  - Apply latency offset first: `adjusted = onset.timeMs - latencyOffsetMs`.
+  - Expected note i owns the half-open window `[expected_i - halfBeatMs, expected_i + halfBeatMs)`. At exact `expected_i + halfBeatMs` the grace is over: the note cannot claim that onset. The half-open boundary keeps adjacent quarter-note windows disjoint and deterministic. If future exercises have expected notes closer than a beat, assign an onset to the nearest expected window (smallest absolute deviation, tie to the later expected note).
+  - Within each note's window, pick the nearest onset to expected (tie: earliest). That onset becomes the assigned onset; any other onset inside the same window is an extra.
+  - An expected note with no assigned onset is `'missing'` (`onsetMs: null`, `rawOnsetTimeMs: null`) and stays in `notes`/the evaluated count. It cannot steal a later note's onset: a skipped note's slot has no onset in its window, and the next note's on-time or slightly-early onset inside the next window goes to that next note.
+  - Every onset not assigned to an expected note is in `extraOnsetsMs` sorted by time: additional onsets in one window, onsets before the first window (including count-in if any), onsets in gaps (for non-contiguous custom schedules), and onsets in/after the last note's window or trailing rest.
+- No `999`/sentinel arithmetic inside evaluation; aggregates are built by callers from non-null measurements and `exercise.events.length`.
+
+**App wiring**
+
+- Refs/state: replace `noteOnsets`/`noteSeen` with `takeFrames = useRef<TakeFrame[]>([])`; keep `noteSamples` for Task 4 pitch rows. Keep `lastAnalysis` throttling (or named interval constant) and tuner tracker updates unchanged.
+- `start()`: reset `takeFrames.current = []` alongside `noteSamples`; keep plan/origin/metronome/recording setup, count-in, tuner reset, debug reset, and `startRecording()` unchanged.
+- Running rAF loop (`countin` and `playing`, including trailing rest):
+  - Keep runner phase/active/count/highlight/finish logic and `ctx.currentTime` clock untouched.
+  - Each tick, capture one frame: compute `timeMs = (ctx.currentTime - originSecRef.current) * 1000 - plan.exerciseStartMs` (skip if before run start), read time-domain buffer, compute short RMS; update flux meter and compute flux; on the 45 ms pitch-analysis tick call `detectPitch`, convert to `PitchObservation | null`, update the tuner tracker exactly as today (both count-in and playing/trailing rest so tuner stays live), and attach the detection to this frame. Non-pitch ticks store `pitch: null`.
+  - Keep existing pitch sampling condition (`runner.phase === 'playing' && elapsedMs < plan.notesEndMs && idx in range`) and restart-on-mistake check unchanged for Task 4; only feed `noteSamples`/restart logic on analysis ticks when detected.
+- `finish()`:
+  - Cancel rAF / stop metronome / stop recording as today; read the captured frames synchronously (copy/reset after) and stop appending frames.
+  - Run `const onsets = detectOnsets(frames); const rhythm = evaluateRhythm(C_MAJOR_SCALE, onsets, tempo)` (exercise constant is the current `C_MAJOR_SCALE`).
+  - Build each note row from `events[i]`: keep target/played/cents/pitchStatus exactly as today (pitch median from `noteSamples`, `cents === null ? 'red' : status(abs(cents), 15, 35)`); replace rhythm fields with `onsetMs: rhythm.notes[i].onsetMs`, `rhythmStatus: rhythm.notes[i].status` (so missing is `'missing'` with null onset, not a numeric sentinel). `played` derivation unchanged for Task 4.
+  - Remove `999` sentinels: `pitchAvg` = rounded mean of `abs(cents)` over non-null rows, else `null`; `rhythmAvg` = rounded mean of `abs(onsetMs)` over non-null rows, else `null`. `noteCount = events.length`; `pitchGreen`/`rhythmGreen` count green rows; `allGreen` requires every row green in both dimensions (missing is not green; extras do not affect `allGreen`/PB/`saveResult`).
+  - Persist `extraOnsetsMs: rhythm.extraOnsetsMs.map(Math.round)` in `Result`; save/load/UI flow unchanged otherwise (`saveResult` PB rule stays allGreen + higher tempo). Passing tempo state matches the plan because tempo is disabled while running; plan built with same tempo.
+- Results UI (minimal Task 4 observability, not Task 6):
+  - Table keeps existing columns; missing rhythm status displays `missing` (styled `.status-text.missing`) and onset shows `—`. Fix score `marks` mapping so `rhythmStatus === 'missing'` counts as red (currently would fall through to orange) while keeping merged marks until Task 6 separates them.
+  - Add a minimal extra-note summary near the note results: count `Extra notes: N` and, when present, offset times in ms relative to exercise start (`extraOnsetsMs`), so the manual test can observe flagged extras. Do not build Task 6 KPIs/annotated-score redesign.
+  - Handle nullable averages in the existing KPI tiles by showing `—` when null (legacy stored numeric records still render).
+- Debug panel recommendation: add a minimal toggle (plain existing debug styles, no new polish) because Task 4 manual verification and RMS/flux calibration need visibility. During the take show latest confident raw pitch/note, clarity, and current/last frame RMS/flux; after finish show detected onsets with assigned expected note index + deviation or `extra`. Keep updates at the existing pitch-analysis cadence or a small throttle (do not re-render at 60 fps for debug); Task 6/UI polish can restyle/expand it. If scope must stay tighter, this debug readout is the one piece to defer, but then calibrating detector thresholds relies only on results/fixture iteration.
+- Do not alter Task 2 metronome/click/clock/highlight/finish behaviour, tuner display/cadence, audio engine gain/analyser setup, or Task 5 pitch scoring semantics.
+
+**Storage compatibility**
+
+- `Result.notes[].rhythmStatus` stays `string` and may now contain `'missing'`; `onsetMs` remains `number | null`.
+- Add optional `extraOnsetsMs?: number[]` (ms relative to exercise start, rounded). Old stored results without it load fine; UI treats `undefined` as none.
+- Change `pitchAvg`/`rhythmAvg` to `number | null` (old numeric records remain valid); no IndexedDB schema version bump/migration needed.
+- `saveResult`/PB unchanged; extras are metadata only.
+
+**Tests and replay fixtures**
+
+- `src/rhythm.test.ts` evaluator tests:
+  - Exact thresholds: deviations `-40`, `+40` green; `+41`, `-41`, `+100`, `-100` orange; `+101`, `-101` red (plus exact boundary tests for the classifier). Test positive = late and negative = early signs and values.
+  - Replay fixtures (explicit timestamped onset lists + exercise/tempo + expected `notes`/`extraOnsetsMs`): all 15 on time; early/late mixes with expected deviations/statuses; one skipped note → missing, null onset, still length `events.length`, not counted green; missing-not-replaced fixture (skipped note i, next note i+1 at its expected time and slightly early within i+1's window → i missing, i+1 gets its own deviation); exact half-beat boundary onset at `expected_i + halfBeatMs` does not fill note i; multiple onsets in one window (nearest assigned, other extra); onset in trailing rest/outside first window/gap → extra; wrong pitch is irrelevant to the pure evaluator (rhythm-only input); silence/empty onset list → all missing, no extras; latency offset default 0 (onset at +50 gives +50 orange) and explicit `latencyOffsetMs` (e.g. 50 turns +50 into 0 green while `rawOnsetTimeMs` stays 50); tempo variation (120 BPM beat 500 ms, half-beat 250 ms) and custom event `onsetBeats` schedule / shorter custom exercise proving expected times come from `expectedOnsetMs` and counts from event length, not `index * beatMs` or 15.
+  - Aggregate helper/behavior if extracted: averages exclude nulls and return null when none; no 999.
+- `src/rhythm.test.ts` onset-detector tests over synthetic frame streams (no audio playback): clean attack at time t with confident pitch arriving ~90 ms later emits onset at t (not pitch time); wrong-pitch confirmed detection still emits; energy rise without pitch within `PITCH_CONFIRM_MS` rejected; noise spike with no pitch rejected; legato/constant-energy flux rise with pitch emits; sustained steady tails/no rise do not retrigger; duplicate rise frames inside refractory merge to earliest; second note after refractory emits; low-level noise floor produces no onsets; onset list sorted; negative/count-in timestamps preserved. Use fixture values with margin around exported defaults, or pass explicit detector option overrides for algorithm-behavior tests so manual constant tuning doesn't make them brittle.
+- `src/take.test.ts`: tail RMS uses only the last window samples and returns 0 for silence; flux meter returns 0 for first/identical spectra, positive normalised change for spectral change, ignores bins above 8 kHz, and behaves with dB-to-linear conversion.
+- Existing 65 tests stay green unchanged. Add/adjust no DOM harness.
+
+**Implementation steps (ordered)**
+
+1. Add `src/take.ts` + `src/take.test.ts` (types, constants, captured frame helpers).
+2. Add `src/rhythm.ts` + `src/rhythm.test.ts` (detector, evaluator, fixtures, boundaries).
+3. Extend `src/storage.ts` (`extraOnsetsMs?`, nullable averages).
+4. Wire `src/App.tsx` capture loop, reset/start, finish evaluation, rows/aggregates/allGreen/marks, minimal results UI + optional minimal debug panel; add minimal `src/style.css` classes.
+5. Run `npm test`, `npm run build`, `npm run lint`, `git diff --check`; run `graphify update .`; perform manual browser/trumpet test script and tune named onset constants if needed; record verification/decisions in this log.
+
+**Manual test script validation**
+
+1. Play on time at 100 BPM: deviations near 0, statuses green/orange around expected timing; debug/results show detected onsets near each expected note; extras 0. Note observed input latency rather than expecting 0 if hardware is late; no silent shift is applied.
+2. Deliberately play early then late: negative deviations for early, positive for late, magnitude roughly matching; statuses follow 40/100 ms bands (red for >100 ms, early/late included).
+3. Skip a note: row shows `missing`, onset `—`, still part of the evaluated total (15 events for C major), not green, attempt not PB-eligible. Verify missing is not replaced by the next note's onset (next note keeps its own deviation).
+4. Add an extra note during a beat and/or in the trailing rest: results show extra-notes count/list; per-note rows unaffected; extra does not make the attempt fail PB by itself (though missing/non-green notes still do).
+5. Play the right time with a wrong pitch: rhythm is still green/classified independently; pitch row shows red/wrong as before (Task 4 pitch behavior unchanged).
+6. Change tempo to 120 BPM before starting: count-in/clicks/highlight/finish still correct; deviations use the 500 ms beat and 250 ms half-beat windows; expected onset schedule follows the tempo.
+7. Confirm tuner remains live through count-in/trailing rest, metronome toggle still works, manual and auto finish work, console clean; `npm test` runs all replay/detector/helper tests, `npm run build`/`npm run lint` pass.
+
+**Risks / deferred**
+
+- Onset detector thresholds (RMS ratio/floor, flux ratio/floor, baseline window, pitch confirmation window, refractory) are starting defaults and likely need manual trumpet/headset calibration similar to Task 3; they are exported/named for tuning. Pitch confirmation depends on the Task 3 YIN/clarity gates; quiet attacks may delay/lose confirmation.
+- Input latency can exceed 40 ms on real hardware; deviations remain truthful and `latencyOffsetMs` defaults to 0 until a calibration flow exists (explicitly deferred; no UI in Task 4).
+- rAF cadence introduces ~16 ms sampling granularity plus short-window smear; background tabs pause rAF (AudioWorklet/worker deferred). No interpolation/hidden offset is added.
+- Legato repeated same-pitch notes at constant loudness are not reliably detected by energy/flux; strong vibrato/noise may need threshold tuning. Advanced grace-note/extra-note handling is deferred (v1 flags extras, no PB penalty).
+- Manual finish mid-take evaluates the partial capture; unplayed expected notes become missing. Old stored results remain compatible via optional/nullable fields.
+
+**Open questions**
+
+- None blocking for the locked scope. Recommended default for the one UI decision: include the minimal debug toggle/readout in Task 4 (raw pitch/clarity, RMS/flux, detected onset/assignment list) to support calibration and manual verification; it can be deferred if a tighter diff is preferred.
+- Onset detection defaults are expected to be tuned after real trumpet testing; calibration of an input-latency offset remains deferred to a future calibration flow.
