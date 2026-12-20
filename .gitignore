@@ -3,5 +3,4 @@ dist/
 *.tsbuildinfo
 graphify-out/
 .husky/_
-
-data/recordings/
+*:Zone.Identifier
