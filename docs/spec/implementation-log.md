@@ -686,3 +686,37 @@ Items to revisit later:
 - E2E/environment note: `npm run e2e` uses Playwright Chromium fake-mic flags; this container lacked system `libasound.so.2` (worked with an extracted lib via `LD_LIBRARY_PATH`); on normal machines run `npx playwright install chromium` (+ `npx playwright install-deps chromium` if needed). E2E is optional/manual, not pre-commit/CI.
 
 Current status at handoff: Tasks 1–4 accepted; Pre-Task 5 full pYIN adoption + fixtures + e2e harness accepted after quick user test (calibration backlog above); Task 5 (pitch capture/evaluation refinements on pYIN `notes()`/`track()` and `evaluateTake` seam) is next, then Task 6 (results/PB/history), then the deferred calibration pass.
+
+## Task 5 — Pitch capture + evaluation
+
+**Status:** planned; implementation delegated.
+
+**Locked design (task-doc defaults on the Pre-Task 5 seam):**
+
+- **Stable middle window per matched note:** skip a fixed edge on both sides of each performed pYIN note — `skipMs = min(PITCH_EDGE_SKIP_MS = 100, 0.25 × durationMs)` — and score the median cents of voiced pYIN `track()` frames inside `[timeMs + skipMs, timeMs + durationMs − skipMs)`. The leading skip removes attack/scoop frames; the trailing skip is the transition guard so one note's tail (glide toward the next pitch) cannot score either note. Deviation from the task doc's literal "middle 50%": the symmetric `min(100 ms, 25%)` edge skip keeps every note scorable (a pure middle-50% window empties sub-200 ms notes) and satisfies both "skip the attack" and "guard transitions"; for a median statistic the difference is immaterial. pYIN `notes()` and `track()` share the frame grid (frame i at `i·hopSize/fs`), so a note's own frames are exactly the track frames in the half-open span `[note.timeSec, note.timeSec + durationSec)`.
+- **Frames, not note means:** `analyzePcm` runs both `notes()` and `track()` (canonical opts; two offline passes ≈ 0.4–0.5 s worker time per 12 s take, still ≪ realtime) and returns `{ notes, frames }`; `frames` are voiced track frames `{ timeSec, frequencyHz, clarity }` (`f0 > 0`; clarity = pYIN voiced probability, kept for debug/tests, **no second gate** — consistent with the no-hard-clarity-cutoff decision). `performedNotes(notes, frames, startSec, exerciseStartSec)` attaches to each `PerformedNote` its own `frames: { timeMs, frequencyHz, clarity }[]` — voiced frames with time in the half-open note span, exercise-relative ms. Frames outside every note span (unvoiced gaps, count-in) are dropped, so inter-note noise cannot score.
+- **Pitch scoring (`evaluation.ts`):** for each matched detection, cents = `Math.round(median(per-frame cents))` with per-frame cents = `(hzToPitch(f.frequencyHz, exercise.tuningHz).midi − event.concertMidi) × 100` over the stable frames; `pitchStatus = classifyPitchDeviation(cents)` (≤15 green / ≤35 orange / else red, unchanged). Fewer than `PITCH_MIN_STABLE_FRAMES = 3` stable frames → `cents: null`, `pitchStatus: 'red'` — insufficient samples are red, never a silent omission, and the note stays in the denominator. Rhythmically missing notes keep `cents: null` / `pitchStatus: 'red'`. The stable window lives on the pYIN note's own timeline, so `latencyOffsetMs` (default 0) still affects onset assignment only. `frequencyHz`/`durationMs`/`clarity` stay on `PerformedNote` for display/debug/extras.
+- **Worker protocol:** `AnalyzeResponse` gains `frames`; `PyinClient.analyze` resolves `{ notes, frames }` (both arrays validated); `App.finish` passes frames through `performedNotes`. Tuner, capture worklet, 15/35¢ and 40/100 ms thresholds, missing/extra handling, storage/PB untouched. No Task 6 work.
+
+### Files
+
+- Modify `src/pyin.ts` — `analyzePcm` → `{ notes, frames }` (`PyinFrame` type), `performedNotes(notes, frames, startSec, exerciseStartSec)` attaching `PerformedFrame[]`; types exported.
+- Modify `src/evaluation.ts` — `PITCH_EDGE_SKIP_MS`, `PITCH_MIN_STABLE_FRAMES` (named, trade-off comments), stable-window median cents + insufficient-red path in `evaluateTake`; assignment/classifier untouched.
+- Modify `src/pyinWorker.ts` / `src/pyinClient.ts` — response/validation for frames.
+- Modify `src/App.tsx` — destructure `{ notes, frames }` from `client.analyze`, pass to `performedNotes`; no other UI change (debug line may show the stable-frame count only if free).
+- Modify `src/evaluation.test.ts` — helper builds synthetic frames (constant frequency across each note's span); replay fixtures: in-tune green, +30 sharp / −30 flat orange, wrong note red with cents still reported, silence → missing + red/null cents, vibrato (±25¢ oscillation) median stays green, attack scoop (first ~80 ms gliding −300→0¢) and tail glide (last ~80 ms toward the next pitch) excluded, insufficient stable frames → null/red, exact boundaries via frame medians (15.4→15 green, 15.5→16 orange, ±35/±36), pitch/rhythm independence both ways (wrong pitch keeps green rhythm; late onset keeps cents).
+- Modify `src/pyin.test.ts` — `analyzePcm` new shape; fixture assertions: tongued/slurred stable-median cents stay within the README ranges (concert D4 −55..−35¢, A4 −60..−40¢) and within ~±15¢ of the pYIN note-freq cents; slurred soft C4 (#13) keeps non-null cents; missing take: indices 5–10 missing with null cents/red; frames sanity (tongued > 1500 voiced frames; every mapped note ≥ 3 frames).
+- No storage/schema change; no new dependencies; tuner untouched.
+
+### Steps
+
+1. `pyin.ts` frames + mapping; `evaluation.ts` stable-window median; `pyinWorker.ts`/`pyinClient.ts` protocol; `App.tsx` wiring.
+2. Tests per above; run `npm test`, `npm run build`, `npm run lint`, `git diff --check`; `graphify update .`; optionally `npm run e2e` (container needs `LD_LIBRARY_PATH=/tmp/opencode/pw-libs/extracted/usr/lib/x86_64-linux-gnu`).
+3. Orchestrator verifies, commits, spawns a fresh reviewer, fixes findings, updates this log, reports the manual test script.
+
+**Risks / decisions**
+
+- Two offline pYIN passes per take (notes + track) double worker time (~0.4–0.5 s per 12 s take) — acceptable offline; flagged if it matters.
+- The stable window cannot empty for real pYIN notes (`minDuration` 0.1 s > 2×skip + 3 hops), so the insufficient-red path only fires on synthetic/degenerate input — still required by the task ("insufficient confident samples = missing/red").
+- Real-take cents shift slightly vs the Pre-Task 5 note-median (attack/scoop exclusion); fixture assertions tolerate this.
+- Calibration backlog (latency offset, 40/100 ms thresholds, tuner clarity gate) stays deferred; nothing here shifts timings silently.
