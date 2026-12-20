@@ -292,7 +292,49 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 
 ## Task 4 — Rhythm capture + evaluation
 
-**Status:** planned (not implemented).
+**Status:** implemented, reviewed (no blockers/majors), awaiting user testing/acceptance on `main`.
+
+**Commits (on `main`):**
+
+- `1f7f855` docs: add task 4 rhythm capture and evaluation plan
+- `d03f75e` task 4: add take capture stream and rhythm evaluator
+- `78e3e65` task 4: capture take stream and evaluate rhythm on finish
+- `95b9e9b` task 4: address review nits and suppress sustained vibrato flux retriggers
+- docs commit recording this update
+
+**Files changed:**
+
+- New: `src/take.ts`, `src/take.test.ts`, `src/rhythm.ts`, `src/rhythm.test.ts`
+- Modified: `src/App.tsx`, `src/storage.ts`, `src/style.css`
+
+**Implementation decisions / deviations:**
+
+- `detectOnsets` adds a rising-edge condition on the combined rise test so one sustained attack cannot emit a second onset once the rolling median RMS baseline adapts past the refractory window.
+- Flux baseline uses the peak previous flux within the baseline window (not the median) after a sustained vibrato flux fixture triggered 7 false extra onsets; repeated vibrato/beating spikes now suppress each other. Tradeoff: a prior loud flux transient within 300 ms can mask a very early next legato note; baseline window stays below the fastest beat (333 ms at 180 BPM). Constants exported with tradeoff comments.
+- `SpectralFluxMeter` uses a reused `Float64Array` previous-magnitude buffer to avoid float32 round-trip noise; bins up to 8 kHz; first frame returns 0.
+- Frame capture in App: every rAF tick reads time-domain buffer once for short RMS + frequency data for flux; pitch analysis at `PITCH_ANALYSIS_INTERVAL_MS` (45 ms) feeds the tuner tracker unchanged and attaches `PitchObservation | null` to that frame; frame `timeMs` relative to exercise start; capture starts after run origin through trailing rest; reset in `start()`.
+- `finish()` runs `detectOnsets` + `evaluateRhythm` synchronously on a copy of captured frames before awaiting `stopRecording()`; rows keep Task 4 pitch semantics, rhythm from evaluator (`'missing'` status with null onset), averages over non-null measurements (`null` if none; no 999 sentinels), `allGreen` requires every expected note green both dimensions; extras stored in `Result.extraOnsetsMs` rounded.
+- Results UI minimal observability: missing status styling, extra-notes summary (count + times relative to exercise start), nullable averages shown as `—`, `'missing'` maps to red score mark; debug toggle/readout (live latest confident pitch/clarity/RMS/flux at analysis cadence; post-finish onset assignments/deviations/extras).
+- Idle tuner loop uses `PITCH_ANALYSIS_INTERVAL_MS` constant; live debug retains latest confident pitch between analysis ticks.
+
+**Verification:**
+
+- `npm test`: 8 files, 101 tests pass (65 existing + 36 new).
+- `npm run build`: pass (only VexFlow >500 kB chunk warning).
+- `npm run lint`: clean.
+- `git diff --check`: clean.
+- `graphify update .`: rebuilt.
+- Browser (`browse` MCP, Chrome): app renders, debug toggle present and switches, "No capture yet." before a take, console clean; live mic/take/results/threshold calibration left for user manual test (no mic permission changes).
+
+**Review:** fresh reviewer found no blockers or majors. Minor/nit findings:
+
+- Confirmation accepts any confident pitch in `[candidate, candidate + 180 ms]`, including a previous sustained note still sounding, so an energy/flux bump during a held note can become an extra; isolated noise without pitch is rejected. Calibration risk to watch.
+- Flux/energy detector defaults need real-trumpet calibration; vibrato spikes slower than 300 ms could still retrigger; prior loud flux transient within 300 ms can mask an early legato note.
+- Legato repeated same-pitch notes at constant loudness are not reliably detected (no adjacent repeated pitch in C major scale).
+- rAF cadence (~16 ms granularity) and background-tab throttling limit timing; no AudioWorklet/worker yet.
+- Input latency may push accurate playing toward orange/red until explicit calibration offset (`latencyOffsetMs`, default 0) is configured; no silent shift.
+- Residual minor: `extraOnsetsMs` shown in results summary only (Task 6 will expand); debug updates at pitch cadence.
+- Fixed in `95b9e9b`: shared interval constant, retained debug pitch, flux-retrigger hardening + unsorted/extreme-tempo tests, detection before recording await.
 
 ### Plan
 
