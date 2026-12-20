@@ -214,7 +214,7 @@ This is the calibration-heavy task. Budget iteration time.
 
 **Scope**
 
-- Annotated score with two independent marks per note, not one merged colour.
+- Annotated score with two independent marks per note, not one merged colour. (Amended 2026-12-20 by user decision: merged colour per note restored; individual pitch/rhythm results are shown on note hover/click — see the implementation log's "Task 6 feedback round 1" section.)
 - Note table: target, played, cents, onset ms, pitch status, rhythm status.
 - Counts of green/orange/red per dimension, total evaluated, tempo.
 - Personal best rule: every expected note is green in both pitch and rhythm, and tempo is higher than the existing best, per exercise and configuration.

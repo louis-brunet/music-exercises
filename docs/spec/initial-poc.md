@@ -382,7 +382,7 @@ After an exercise, display a results screen that helps the musician understand t
 
 Display the complete exercise score with performance feedback attached to individual notes.
 
-Each note should show its pitch and rhythm classification independently.
+Each note should show its pitch and rhythm classification independently. (Amended 2026-12-20 by user decision: at-a-glance note colour is the merged two-dimension verdict; each note's individual pitch and rhythm results are shown on hover/click — see the implementation log's "Task 6 feedback round 1" section.)
 
 Use the same green/orange/red thresholds as the evaluator.
 

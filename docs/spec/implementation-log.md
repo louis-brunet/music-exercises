@@ -805,6 +805,39 @@ The user cannot test with the trumpet right now and defers Task 5's manual test 
 7. CLEAR DATA in the practice log: confirm dialog → history empty, best `—`.
 8. Storage-limit behaviour (optional, hard to trigger manually): with browser storage nearly full the results still save and a "Recording not saved" note appears; otherwise it is unit-faked only.
 
+## Task 6 feedback round 1 — merged score colours + per-note drill-down
+
+**Status:** planned; implementation delegated. Product decision by user (2026-12-20), superseding the Task 6 "two independent marks per note" design and the spec docs' wording:
+
+- The user preferred the pre-Task 6 merged note colour (one colour per note summarising both dimensions) over pitch-heads + rhythm-dots.
+- Hovering or clicking a note in the staff (head or stem — the whole note glyph) should show that note's individual pitch and rhythm results.
+- Trumpet testing still unavailable: Task 5's full manual validation remains deferred (decision recorded above).
+
+**Locked design:**
+
+1. **Merged heads, dots removed.** `marks` reverts to one status per note with the exact pre-Task 6 merge rule: both green → green; pitch red or rhythm red/missing → red; else orange. The rhythm dots below the staff and the footer legend are removed — the interaction replaces them as the way to see per-dimension results (keeping dots would defeat the "merged at a glance" preference; flag to user in the report — one commit to restore if wanted).
+2. **Note drill-down.** `Score` gains `onNotePick?: (index: number) => void`. After drawing, it queries the existing `.vf-note--current/--played/--upcoming` SVG groups in document order (exactly the 15 event notes; the final rest carries no class) and attaches `mouseenter` + `click` listeners calling `onNotePick(i)`. The whole glyph (head, stem, flags) is the hit target.
+3. **Readout.** App keeps `detailNote: number | null` (set by hover and click alike — moving across the score scrubs the readout, the last picked note stays). It resets on `start()` alongside `last`. A `.note-detail` line under the score viewport shows, for the picked note of the last take: note number + target (following the written/concert mode convention of the table) → played · pitch cents + status · rhythm onset + status, with the existing `.status-text` colours. When a take's marks exist but nothing is picked, the line shows a hint ("Hover or click a note…"). No readout while no marks exist (runs/idle).
+4. Everything else from Task 6 stays: six-column table, KPI chips, PB rule, quota, history, clear data. No schema changes.
+
+### Files
+
+- `src/notation.tsx` — marks prop back to `(string | undefined)[]` (pre-Task 6 head colouring); remove the rhythm-dot block; add `onNotePick` + listener attachment after draw (old listeners die with the cleared DOM on each re-render — no teardown needed, same as the existing effect).
+- `src/App.tsx` — merged `marks` memo (exact pre-Task 6 rule); `detailNote` state + reset in `start()`; `handleNotePick` callback; `.note-detail` readout JSX replacing the legend span (hint when marks exist and nothing picked).
+- `src/style.css` — `.note-detail` styling (reuse the debug-readout/extra-summary look).
+- `e2e/missing-notes.e2e.mjs` — after results are visible: hover a missing-note group → readout shows the missing rhythm result; click persists after the pointer moves off. (No colour assertions — inline SVG fills are brittle.)
+- `docs/spec/vertical-slice-tasks.md` + `docs/spec/initial-poc.md` — dated one-line amendments to the "two independent marks"/"classification independently" bullets pointing here (so future agents do not "fix" the merged colours back).
+
+### Required checks
+
+`npm test` (expect 152 unchanged), `npm run build`, `npm run lint`, `git diff --check`, `graphify update .`, `npm run e2e` (container libasound workaround), and a browse-MCP smoke of the interaction (hover/click a note after a take — or the implementer's scratch Playwright check if browse is unavailable).
+
+### Risks / decisions
+
+- Dots removal is inferred, not verbatim from the user — called out in the report for a cheap veto.
+- The interaction is DOM-level: covered by e2e + browser smoke, not unit tests (no DOM harness, consistent with the repo's rules).
+- `mouseenter`/`click` on SVG groups hit painted areas only (head/stem/flags) — good enough for "head or stem".
+
 ### Manual test script (user)
 
 1. `npm run dev`, grant mic, Written mode, tempo 100, Start: tuner live through count-in/trailing rest as before; take finishes into `EVALUATING…` then results.
