@@ -11,7 +11,7 @@ Durable state for the vertical-slice work. Updated by the orchestrator after eac
 
 ## Task 1 — Correct static score + shared exercise model
 
-**Status:** complete, awaiting user testing/acceptance. Not merged.
+**Status:** accepted by user and merged into `main` at `28dde12` (`--no-ff`); branch `task/1-score-domain` deleted.
 **Branch:** `task/1-score-domain` (from `d475d54`).
 **Commits:**
 - `220ae0e` task 1: fix pre-existing build errors (`src/App.tsx`, `src/vite-env.d.ts`)
@@ -41,10 +41,11 @@ Incidental: `af9d38a chore: ignore graphify-out` (`.gitignore`) landed on the br
 - `start()` clears the debug override so live highlight takes over.
 - Scratch files only in `/tmp/opencode`; no new dependencies; no Task 2+ behavior changed.
 
-**User feedback:** pending.
+**User feedback:** accepted after browser check — staff rendering, concert-mode spelling, and highlight/scroll confirmed working; debug slider resets to "—" on Start as intended.
 
 **Open questions:**
 - None blocking. Minor items above can be cleaned up if desired; `15`/`14` timing constants are expected to be replaced in Task 2.
+- Task 2 not started; awaiting user go-ahead.
 
 ### Plan
 
