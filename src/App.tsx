@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { detectPitch, hzToPitch } from './audio';
+import { PITCH_ANALYSIS_INTERVAL_MS, detectPitch, hzToPitch } from './audio';
 import { AudioEngine } from './audioEngine';
 import type { MicState } from './audioEngine';
 import { C_MAJOR_SCALE, midiToSpelling, spellingLabel } from './domain';
+import { evaluateTake } from './evaluation';
+import type { TakeEvaluation } from './evaluation';
 import { Metronome } from './metronome';
 import { Score } from './notation';
-import { detectOnsets, evaluateRhythm, roundedMeanAbsolute } from './rhythm';
+import { performedNotes, sliceCaptureForExercise } from './pyin';
+import type { PerformedNote } from './pyin';
+import { PyinClient } from './pyinClient';
+import { roundedMeanAbsolute } from './rhythm';
 import { buildRunnerPlan, runnerStateAt } from './runner';
 import type { RunnerPhase, RunnerPlan } from './runner';
 import { getBest, getResults, saveResult } from './storage';
 import type { Result } from './storage';
-import { PITCH_ANALYSIS_INTERVAL_MS, SpectralFluxMeter, shortWindowRms } from './take';
-import type { PitchObservation, TakeFrame } from './take';
 import { TunerTracker, UNRELIABLE_READING, tunerDisplay } from './tuner';
 import type { TunerDisplay, TunerReading } from './tuner';
 
 const RUN_LEAD_SEC = 0.06;
 const events = C_MAJOR_SCALE.events;
+type AppPhase = RunnerPhase | 'evaluating';
+
+const errorMessage = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message ? error.message : fallback;
 
 const MIC_STATUS_LABEL: Record<MicState, string> = {
   off: '○ OFF',
@@ -56,20 +63,10 @@ const tunerCaption = (display: TunerDisplay, mic: MicState) => {
   return 'MIC OFF';
 };
 
-const status = (v: number, green: number, orange: number) =>
-  v <= green ? 'green' : v <= orange ? 'orange' : 'red';
-
-const median = (values: number[]) => {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
-};
-
 interface LiveDebug {
-  timeMs: number;
-  rms: number;
-  flux: number;
-  pitch: PitchObservation | null;
+  frequencyHz: number;
+  midi: number;
+  clarity: number;
 }
 
 const formatSignedMs = (ms: number) => `${ms > 0 ? '+' : ''}${String(Math.round(ms))} ms`;
@@ -77,7 +74,7 @@ const formatSignedMs = (ms: number) => `${ms > 0 ? '+' : ''}${String(Math.round(
 export default function App() {
   const [tempo, setTempo] = useState(C_MAJOR_SCALE.tempoBpm);
   const [written, setWritten] = useState(true);
-  const [phase, setPhase] = useState<RunnerPhase>('idle');
+  const [phase, setPhase] = useState<AppPhase>('idle');
   const [count, setCount] = useState(C_MAJOR_SCALE.timeSignature.beats);
   const [active, setActive] = useState(-1);
   const [debugIndex, setDebugIndex] = useState(-1);
@@ -88,24 +85,24 @@ export default function App() {
   const [best, setBest] = useState<number | null>(null);
   const [history, setHistory] = useState<Result[]>([]);
   const [last, setLast] = useState<Result | null>(null);
-  const [restartOnMistake, setRestartOnMistake] = useState(false);
+  const [lastEvaluation, setLastEvaluation] = useState<TakeEvaluation | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(true);
   const [debugOn, setDebugOn] = useState(false);
   const [liveDebug, setLiveDebug] = useState<LiveDebug | null>(null);
 
   const engineRef = useRef<AudioEngine | null>(null);
   const trackerRef = useRef<TunerTracker | null>(null);
+  const pyinClientRef = useRef<PyinClient | null>(null);
   const raf = useRef<number>(0);
   const originSecRef = useRef(0);
   const planRef = useRef<RunnerPlan | null>(null);
   const phaseRef = useRef<RunnerPhase>('idle');
   const metronomeRef = useRef<Metronome | null>(null);
-  const noteSamples = useRef<number[][]>([]);
-  const takeFrames = useRef<TakeFrame[]>([]);
   const lastAnalysis = useRef(0);
   const doneRef = useRef(false);
   const startPendingRef = useRef(false);
   const debugRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const getEngine = useCallback(() => {
     engineRef.current ??= new AudioEngine();
@@ -117,7 +114,15 @@ export default function App() {
     return trackerRef.current;
   }, []);
 
+  const getPyinClient = useCallback(() => {
+    pyinClientRef.current ??= new PyinClient();
+    return pyinClientRef.current;
+  }, []);
+
+  const isMounted = useCallback(() => mountedRef.current, []);
+
   const running = phase === 'countin' || phase === 'playing';
+  const controlsLocked = running || phase === 'evaluating';
   const effectiveActive = debugIndex >= 0 ? debugIndex : active;
 
   useEffect(() => {
@@ -138,24 +143,25 @@ export default function App() {
 
   const load = useCallback(async () => {
     const [storedBest, storedHistory] = await Promise.all([getBest(), getResults()]);
+    if (!isMounted()) return;
     setBest(storedBest);
     setHistory(storedHistory.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8));
-  }, []);
+  }, [isMounted]);
 
   useEffect(() => {
-    void (async () => {
-      const [storedBest, storedHistory] = await Promise.all([getBest(), getResults()]);
-      setBest(storedBest);
-      setHistory(storedHistory.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8));
-    })();
+    mountedRef.current = true;
+    void load();
     return () => {
+      mountedRef.current = false;
       cancelAnimationFrame(raf.current);
       metronomeRef.current?.stop();
       metronomeRef.current = null;
+      pyinClientRef.current?.dispose();
+      pyinClientRef.current = null;
       engineRef.current?.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [load]);
 
   const requestMic = useCallback(async (): Promise<MicState> => {
     const engine = getEngine();
@@ -163,7 +169,9 @@ export default function App() {
     setMicMessage('');
     getTracker().reset();
     setTuner(UNRELIABLE_READING);
+    setLiveDebug(null);
     const state = await engine.requestMic();
+    if (!isMounted()) return state;
     setMic(state);
     setMicMessage(engine.message);
     if (state !== 'on') {
@@ -171,7 +179,45 @@ export default function App() {
       setTuner(UNRELIABLE_READING);
     }
     return state;
-  }, [getEngine, getTracker]);
+  }, [getEngine, getTracker, isMounted]);
+
+  const sampleTuner = useCallback(
+    (
+      analyser: AnalyserNode,
+      sampleRate: number,
+      tracker: TunerTracker,
+      now: number,
+      buffer: Float32Array<ArrayBuffer>,
+    ) => {
+      analyser.getFloatTimeDomainData(buffer);
+      const found = detectPitch(buffer, sampleRate);
+      if (found) {
+        const pitch = hzToPitch(found.frequency);
+        setTuner(
+          tracker.update(
+            {
+              frequency: found.frequency,
+              midi: pitch.midi,
+              clarity: found.clarity,
+              time: now,
+            },
+            now,
+          ),
+        );
+        if (debugRef.current) {
+          setLiveDebug({
+            frequencyHz: found.frequency,
+            midi: pitch.midi,
+            clarity: found.clarity,
+          });
+        }
+      } else {
+        setTuner(tracker.update(null, now));
+        if (debugRef.current) setLiveDebug(null);
+      }
+    },
+    [],
+  );
 
   const finish = useCallback(async () => {
     if (doneRef.current) return;
@@ -179,55 +225,78 @@ export default function App() {
     cancelAnimationFrame(raf.current);
     metronomeRef.current?.stop();
     metronomeRef.current = null;
+    setPhase('evaluating');
+    setError('');
 
-    const frames = takeFrames.current;
-    takeFrames.current = [];
+    const engine = engineRef.current;
+    try {
+      const [capture, audio] = await Promise.all([
+        engine?.stopCapture() ?? Promise.resolve(null),
+        engine?.stopRecording() ?? Promise.resolve(null),
+      ]);
+      if (!isMounted()) return;
 
-    const onsets = detectOnsets(frames);
-    const rhythm = evaluateRhythm(C_MAJOR_SCALE, onsets, tempo);
+      let performed: PerformedNote[] = [];
+      const plan = planRef.current;
+      if (capture && plan) {
+        const exerciseStartSec = originSecRef.current + plan.exerciseStartMs / 1000;
+        const slice = sliceCaptureForExercise(capture, { exerciseStartSec });
+        if (slice.samples.length > 0) {
+          const pYinNotes = await getPyinClient().analyze(slice.samples, capture.sampleRate);
+          if (!isMounted()) return;
+          performed = performedNotes(pYinNotes, slice.startSec, exerciseStartSec);
+        }
+      }
 
-    const audio = await engineRef.current?.stopRecording();
-
-    const rows = events.map((event, i) => {
-      const cents = median(noteSamples.current[i] ?? []);
-      const rhythmNote = rhythm.notes[i];
-      return {
-        target: spellingLabel(event.concert),
-        played:
-          cents === null
-            ? null
-            : spellingLabel(midiToSpelling(Math.round(event.concertMidi + cents / 100))),
-        cents: cents === null ? null : Math.round(cents),
-        onsetMs: rhythmNote.onsetMs,
-        pitchStatus: cents === null ? 'red' : status(Math.abs(cents), 15, 35),
-        rhythmStatus: rhythmNote.status,
+      const evaluation = evaluateTake(C_MAJOR_SCALE, performed, tempo);
+      const rows = evaluation.notes.map((note, i) => {
+        const event = events[i];
+        return {
+          target: spellingLabel(event.concert),
+          played:
+            note.cents === null
+              ? null
+              : spellingLabel(midiToSpelling(Math.round(event.concertMidi + note.cents / 100))),
+          cents: note.cents,
+          onsetMs: note.onsetMs,
+          pitchStatus: note.pitchStatus,
+          rhythmStatus: note.rhythmStatus,
+        };
+      });
+      const noteCount = events.length;
+      const pitchGreen = rows.filter((row) => row.pitchStatus === 'green').length;
+      const rhythmGreen = rows.filter((row) => row.rhythmStatus === 'green').length;
+      const allGreen = pitchGreen === noteCount && rhythmGreen === noteCount;
+      const result: Result = {
+        id: crypto.randomUUID(),
+        date: new Date().toISOString(),
+        tempo,
+        pitchGreen,
+        rhythmGreen,
+        pitchAvg: roundedMeanAbsolute(rows.map((row) => row.cents)),
+        rhythmAvg: roundedMeanAbsolute(rows.map((row) => row.onsetMs)),
+        allGreen,
+        notes: rows,
+        extraOnsetsMs: evaluation.extras.map((extra) => Math.round(extra.adjustedTimeMs)),
+        audio: audio ?? undefined,
       };
-    });
-    const noteCount = events.length;
-    const pitchGreen = rows.filter((row) => row.pitchStatus === 'green').length;
-    const rhythmGreen = rows.filter((row) => row.rhythmStatus === 'green').length;
-    const allGreen = pitchGreen === noteCount && rhythmGreen === noteCount;
-    const result: Result = {
-      id: crypto.randomUUID(),
-      date: new Date().toISOString(),
-      tempo,
-      pitchGreen,
-      rhythmGreen,
-      pitchAvg: roundedMeanAbsolute(rows.map((row) => row.cents)),
-      rhythmAvg: roundedMeanAbsolute(rows.map((row) => row.onsetMs)),
-      allGreen,
-      notes: rows,
-      extraOnsetsMs: rhythm.extraOnsetsMs.map(Math.round),
-      audio: audio ?? undefined,
-    };
-    await saveResult(result);
-    setLast(result);
-    setPhase('done');
-    phaseRef.current = 'done';
-    setActive(noteCount - 1);
-    setCount(0);
-    await load();
-  }, [load, tempo]);
+      await saveResult(result);
+      if (!isMounted()) return;
+      setLastEvaluation(evaluation);
+      setLast(result);
+      setPhase('done');
+      phaseRef.current = 'done';
+      setActive(noteCount - 1);
+      setCount(0);
+      await load();
+    } catch (error) {
+      if (!isMounted()) return;
+      setError(errorMessage(error, 'The take could not be analysed. Try again.'));
+      phaseRef.current = 'done';
+      setPhase('done');
+      setCount(0);
+    }
+  }, [getPyinClient, isMounted, load, tempo]);
 
   useEffect(() => {
     if (!running) return;
@@ -236,10 +305,7 @@ export default function App() {
     const analyser = engine?.analyser;
     if (!ctx || !analyser) return;
     const buffer = new Float32Array(analyser.fftSize);
-    const frequencyBuffer = new Float32Array(analyser.frequencyBinCount);
-    const fluxMeter = new SpectralFluxMeter(ctx.sampleRate, analyser.fftSize);
     const tracker = getTracker();
-    let latestPitch: PitchObservation | null = null;
 
     const tick = () => {
       if (doneRef.current) return;
@@ -261,78 +327,14 @@ export default function App() {
         setPhase(runner.phase);
       }
 
-      analyser.getFloatTimeDomainData(buffer);
-      const rms = shortWindowRms(buffer);
-      let flux = 0;
-      if (rawElapsedMs >= 0) {
-        analyser.getFloatFrequencyData(frequencyBuffer);
-        flux = fluxMeter.update(frequencyBuffer);
-      }
-
-      let midi: number | null = null;
-      let pitchObservation: PitchObservation | null = null;
       if (now - lastAnalysis.current > PITCH_ANALYSIS_INTERVAL_MS) {
         lastAnalysis.current = now;
-        const detected = detectPitch(buffer, ctx.sampleRate);
-        if (!detected) {
-          setTuner(tracker.update(null, now));
-        } else {
-          const pitch = hzToPitch(detected.frequency);
-          midi = pitch.midi;
-          pitchObservation = {
-            frequencyHz: detected.frequency,
-            midi: pitch.midi,
-            clarity: detected.clarity,
-          };
-          latestPitch = pitchObservation;
-          setTuner(
-            tracker.update(
-              {
-                frequency: detected.frequency,
-                midi: pitch.midi,
-                clarity: detected.clarity,
-                time: now,
-              },
-              now,
-            ),
-          );
-        }
-        if (debugRef.current) {
-          setLiveDebug({
-            timeMs: rawElapsedMs - plan.exerciseStartMs,
-            rms,
-            flux,
-            pitch: latestPitch,
-          });
-        }
-      }
-
-      if (rawElapsedMs >= 0) {
-        takeFrames.current.push({
-          timeMs: rawElapsedMs - plan.exerciseStartMs,
-          rms,
-          flux,
-          pitch: pitchObservation,
-        });
+        sampleTuner(analyser, ctx.sampleRate, tracker, now, buffer);
       }
 
       if (runner.phase === 'playing') {
-        const idx = runner.activeIndex;
-        setActive(idx);
+        setActive(runner.activeIndex);
         setCount(0);
-        if (midi !== null && elapsedMs < plan.notesEndMs && idx >= 0 && idx < events.length) {
-          const target = events[idx].concertMidi;
-          noteSamples.current[idx].push((midi - target) * 100);
-          if (
-            restartOnMistake &&
-            Math.abs(midi - target) > 1.6 &&
-            elapsedMs > plan.displayOnsetsMs[idx] + 100
-          ) {
-            setError(
-              'Wrong note detected. Restart mode is enabled; finish this attempt and start again.',
-            );
-          }
-        }
       } else {
         setCount(runner.countInRemaining);
       }
@@ -343,10 +345,10 @@ export default function App() {
     return () => {
       cancelAnimationFrame(raf.current);
     };
-  }, [finish, getTracker, restartOnMistake, running]);
+  }, [finish, getTracker, running, sampleTuner]);
 
   useEffect(() => {
-    if (mic !== 'on' || running) return;
+    if (mic !== 'on' || running || phase === 'evaluating') return;
     const engine = engineRef.current;
     const ctx = engine?.context;
     const analyser = engine?.analyser;
@@ -358,21 +360,7 @@ export default function App() {
       const now = ctx.currentTime * 1000;
       if (now - last > PITCH_ANALYSIS_INTERVAL_MS) {
         last = now;
-        analyser.getFloatTimeDomainData(buffer);
-        const found = detectPitch(buffer, ctx.sampleRate);
-        setTuner(
-          found
-            ? tracker.update(
-                {
-                  frequency: found.frequency,
-                  midi: hzToPitch(found.frequency).midi,
-                  clarity: found.clarity,
-                  time: now,
-                },
-                now,
-              )
-            : tracker.update(null, now),
-        );
+        sampleTuner(analyser, ctx.sampleRate, tracker, now, buffer);
       }
       raf.current = requestAnimationFrame(tick);
     };
@@ -380,7 +368,7 @@ export default function App() {
     return () => {
       cancelAnimationFrame(raf.current);
     };
-  }, [getTracker, mic, running]);
+  }, [getTracker, mic, phase, running, sampleTuner]);
 
   const start = async () => {
     if (startPendingRef.current) return;
@@ -389,16 +377,25 @@ export default function App() {
       const engine = getEngine();
       if (engine.state !== 'on') {
         const state = await requestMic();
-        if (state !== 'on') return;
+        if (state !== 'on' || !isMounted()) return;
       }
       const ctx = engine.context;
-      if (!ctx) return;
+      if (!ctx || !isMounted()) return;
+
+      try {
+        await engine.startCapture();
+      } catch (error) {
+        if (isMounted()) {
+          setError(errorMessage(error, 'Audio capture could not be started. Try again.'));
+        }
+        return;
+      }
+      if (!isMounted()) return;
 
       doneRef.current = false;
-      noteSamples.current = events.map(() => []);
-      takeFrames.current = [];
       lastAnalysis.current = 0;
       setLiveDebug(null);
+      setLastEvaluation(null);
 
       const plan = buildRunnerPlan(C_MAJOR_SCALE, tempo);
       const originSec = ctx.currentTime + RUN_LEAD_SEC;
@@ -506,7 +503,7 @@ export default function App() {
                 max="180"
                 step="1"
                 value={tempo}
-                disabled={running}
+                disabled={controlsLocked}
                 onChange={(event) => {
                   setTempo(Number(event.target.value));
                 }}
@@ -524,7 +521,7 @@ export default function App() {
                   onClick={() => {
                     setWritten(true);
                   }}
-                  disabled={running}
+                  disabled={controlsLocked}
                 >
                   Written
                 </button>
@@ -533,7 +530,7 @@ export default function App() {
                   onClick={() => {
                     setWritten(false);
                   }}
-                  disabled={running}
+                  disabled={controlsLocked}
                 >
                   Concert
                 </button>
@@ -606,45 +603,45 @@ export default function App() {
               {debugOn ? 'Hide' : 'Show'}
             </button>
           </div>
-          {debugOn && running && (
+          {debugOn && !last && phase !== 'evaluating' && (
             <div className="debug-readout">
               <span>
-                Frame:{' '}
+                Tuner pYIN:{' '}
                 {liveDebug
-                  ? `t ${formatSignedMs(liveDebug.timeMs)} · RMS ${liveDebug.rms.toFixed(4)} · flux ${liveDebug.flux.toFixed(3)}`
-                  : '—'}
-              </span>
-              <span>
-                Raw pitch:{' '}
-                {liveDebug?.pitch
-                  ? `${spellingLabel(midiToSpelling(Math.round(liveDebug.pitch.midi)))} · ${liveDebug.pitch.midi.toFixed(2)} MIDI · ${liveDebug.pitch.frequencyHz.toFixed(1)} Hz · clarity ${liveDebug.pitch.clarity.toFixed(2)}`
+                  ? `${spellingLabel(midiToSpelling(Math.round(liveDebug.midi)))} · ${liveDebug.midi.toFixed(2)} MIDI · ${liveDebug.frequencyHz.toFixed(1)} Hz · clarity ${liveDebug.clarity.toFixed(2)}`
                   : '—'}
               </span>
             </div>
           )}
-          {debugOn && !running && last && (
+          {debugOn && phase === 'evaluating' && (
+            <div className="debug-readout">Analysing pYIN notes…</div>
+          )}
+          {debugOn && last && lastEvaluation && phase !== 'evaluating' && (
             <div className="debug-readout">
-              <span>Detected onsets</span>
+              <span>pYIN note assignments</span>
               <div className="debug-onsets">
-                {last.notes.flatMap((note, i) =>
-                  note.onsetMs === null ? (
-                    []
-                  ) : (
+                {lastEvaluation.notes.map((note, i) =>
+                  note.detection && note.onsetMs !== null && note.cents !== null ? (
                     <span key={`note-${String(i)}`}>
-                      note {i + 1}: {formatSignedMs(note.onsetMs)}
+                      note {i + 1}: {formatSignedMs(note.onsetMs)} · {note.cents > 0 ? '+' : ''}
+                      {String(note.cents)}¢ · clarity {note.detection.clarity.toFixed(2)}
                     </span>
+                  ) : (
+                    <span key={`note-${String(i)}`}>note {i + 1}: missing</span>
                   ),
                 )}
-                {extraOnsets.map((ms, i) => (
-                  <span key={`extra-${String(i)}`}>extra @ {formatSignedMs(ms)}</span>
+                {lastEvaluation.extras.map((extra, i) => (
+                  <span key={`extra-${String(i)}`}>
+                    extra @ {formatSignedMs(Math.round(extra.adjustedTimeMs))} ·{' '}
+                    {extra.detection.frequencyHz.toFixed(1)} Hz · clarity{' '}
+                    {extra.detection.clarity.toFixed(2)}
+                  </span>
                 ))}
-                {last.notes.every((note) => note.onsetMs === null) && extraOnsets.length === 0 && (
-                  <span>none</span>
-                )}
+                {lastEvaluation.notes.every((note) => !note.detection) &&
+                  lastEvaluation.extras.length === 0 && <span>none</span>}
               </div>
             </div>
           )}
-          {debugOn && !running && !last && <div className="debug-readout">No capture yet.</div>}
           <div className="score-footer">
             <span>
               <i className="dot gold" /> CURRENT NOTE
@@ -654,12 +651,18 @@ export default function App() {
                 ? `${String(active + 1)} / ${String(events.length)}`
                 : phase === 'countin'
                   ? `COUNT-IN · ${String(count)}`
-                  : `${String(events.length)} NOTES`}
+                  : phase === 'evaluating'
+                    ? 'EVALUATING…'
+                    : `${String(events.length)} NOTES`}
             </span>
           </div>
 
           <div className="action-row">
-            {phase === 'idle' || phase === 'done' ? (
+            {phase === 'evaluating' ? (
+              <button className="primary-btn" disabled>
+                EVALUATING…
+              </button>
+            ) : phase === 'idle' || phase === 'done' ? (
               <button
                 className="primary-btn"
                 onClick={() => {
@@ -683,7 +686,9 @@ export default function App() {
                 ? '1-bar count-in · Microphone required'
                 : phase === 'countin'
                   ? `Get ready · ${String(count)} beats`
-                  : 'Listening · play the scale steadily'}
+                  : phase === 'evaluating'
+                    ? 'Analysing pitch and timing…'
+                    : 'Listening · play the scale steadily'}
             </span>
           </div>
           {error && <div className="error-msg">{error}</div>}
@@ -785,17 +790,6 @@ export default function App() {
             <div className="guide-note">
               A personal best is saved only when every note is green in both measures.
             </div>
-            <label className="restart-option">
-              <input
-                type="checkbox"
-                checked={restartOnMistake}
-                onChange={(event) => {
-                  setRestartOnMistake(event.target.checked);
-                }}
-                disabled={running}
-              />{' '}
-              Restart-on-mistake mode <small>Experimental · default continues</small>
-            </label>
           </div>
         </aside>
       </section>

@@ -58,7 +58,7 @@ describe('TunerTracker confidence gate', () => {
     const tracker = new TunerTracker();
     const first = reliable(tracker.update(detection(69, 0), 0));
     expect(first.frequencyHz).toBeCloseTo(440, 3);
-    const lowClarity = tracker.update(detection(81, 50, 0.5), 50);
+    const lowClarity = tracker.update(detection(81, 50, PITCH_CLARITY_THRESHOLD - 0.01), 50);
     expect(lowClarity.status).toBe('reliable');
     expect(reliable(lowClarity).midi).toBeCloseTo(69, 6);
     expect(tracker.update(null, STALE_TIMEOUT_MS).status).toBe('reliable');
@@ -73,7 +73,7 @@ describe('TunerTracker confidence gate', () => {
         i % 6 === 4
           ? tracker.update(null, time)
           : i % 6 === 5
-            ? tracker.update(detection(50, time, 0.4), time)
+            ? tracker.update(detection(50, time, PITCH_CLARITY_THRESHOLD - 0.01), time)
             : tracker.update(detection(50, time), time);
       expect(update.status).toBe('reliable');
       expect(reliable(update).midi).toBeCloseTo(50, 6);

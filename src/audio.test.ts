@@ -11,7 +11,7 @@ const harmonicTone = (
   hz: number,
   coefficients: number[],
   sampleRate = 48000,
-  size = 4096,
+  size = 2048,
   amplitude = 0.3,
 ) => {
   const buf = new Float32Array(size);
@@ -25,7 +25,7 @@ const harmonicTone = (
   return buf;
 };
 
-const noise = (amplitude: number, size = 4096, seed = 1) => {
+const noise = (amplitude: number, size = 2048, seed = 1) => {
   const buf = new Float32Array(size);
   let state = seed;
   for (let i = 0; i < size; i++) {
@@ -76,7 +76,7 @@ describe('detectPitch', () => {
     expect(result).not.toBeNull();
     if (!result) throw new Error('expected pitch detection result');
     expect(result.frequency).toBeCloseTo(440, 0);
-    expect(result.clarity).toBeGreaterThan(0.7);
+    expect(result.clarity).toBeGreaterThan(0.8);
   });
 
   it('detects a 261.63 Hz sine wave', () => {
@@ -88,17 +88,25 @@ describe('detectPitch', () => {
 
   it('rejects silence and very quiet input', () => {
     expect(detectPitch(new Float32Array(2048), 48000)).toBeNull();
+    expect(detectPitch(new Float32Array(0), 48000)).toBeNull();
     expect(detectPitch(sine(440, 48000, 2048, 0.001), 48000)).toBeNull();
   });
 
-  it('detects lower trumpet-register notes accurately with a 4096-sample buffer', () => {
+  it('detects lower trumpet-register notes from the analyser tail', () => {
     for (const hz of [165, 233]) {
       const result = detectPitch(sine(hz, 48000, 4096), 48000);
       expect(result).not.toBeNull();
       if (!result) throw new Error('expected pitch detection result');
       expect(result.frequency).toBeCloseTo(hz, 0);
-      expect(result.clarity).toBeGreaterThan(0.9);
+      expect(result.clarity).toBeGreaterThan(0.8);
     }
+  });
+
+  it('uses all samples when the buffer is shorter than 2048', () => {
+    const result = detectPitch(sine(440, 48000, 1024), 48000);
+    expect(result).not.toBeNull();
+    if (!result) throw new Error('expected pitch detection result');
+    expect(result.frequency).toBeCloseTo(440, 0);
   });
 
   it('detects harmonic-rich tones with strong upper partials', () => {
@@ -114,19 +122,32 @@ describe('detectPitch', () => {
     }
   });
 
-  it('accepts quiet low-frequency signals', () => {
+  it('accepts quiet low-frequency signals above the RMS floor', () => {
     for (const hz of [165, 233]) {
-      const result = detectPitch(sine(hz, 48000, 4096, 0.003), 48000);
+      const result = detectPitch(sine(hz, 48000, 2048, 0.004), 48000);
       expect(result).not.toBeNull();
       if (!result) throw new Error('expected pitch detection result');
       expect(result.frequency).toBeCloseTo(hz, 0);
     }
   });
 
-  it('rejects white noise and noise-dominated low tones with margin', () => {
-    expect(detectPitch(noise(0.002), 48000)).toBeNull();
+  it('rejects white noise and noise-dominated low tones with clarity margin', () => {
     expect(detectPitch(noise(0.004), 48000)).toBeNull();
     expect(detectPitch(noise(0.05), 48000)).toBeNull();
-    expect(detectPitch(mix(sine(165, 48000, 4096, 0.008), noise(0.02, 4096, 2)), 48000)).toBeNull();
+    expect(detectPitch(mix(sine(165, 48000, 2048, 0.008), noise(0.02, 2048, 2)), 48000)).toBeNull();
+  });
+
+  it('analyses only the latest 2048 samples of the analyser buffer', () => {
+    const buffer = new Float32Array(4096);
+    buffer.set(sine(440, 48000, 2048), 0);
+    buffer.set(sine(261.6256, 48000, 2048), 2048);
+    const result = detectPitch(buffer, 48000);
+    expect(result).not.toBeNull();
+    if (!result) throw new Error('expected pitch detection result');
+    expect(result.frequency).toBeCloseTo(261.63, 0);
+
+    const silentTail = new Float32Array(4096);
+    silentTail.set(sine(440, 48000, 2048), 0);
+    expect(detectPitch(silentTail, 48000)).toBeNull();
   });
 });

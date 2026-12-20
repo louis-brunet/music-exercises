@@ -603,25 +603,6 @@ body {
   padding-top: 12px;
   margin-top: 14px;
 }
-.restart-option {
-  display: block;
-  border-top: 1px solid #2d3b3e;
-  padding-top: 12px;
-  margin-top: 13px;
-  font-size: 10px;
-  color: #c1c8c0;
-}
-.restart-option input {
-  accent-color: #c49a5e;
-  vertical-align: middle;
-  margin-right: 7px;
-}
-.restart-option small {
-  display: block;
-  color: #81918d;
-  margin: 4px 0 0 22px;
-  font-size: 9px;
-}
 .results,
 .history {
   margin-top: 18px;

@@ -17,6 +17,11 @@ const makeAudioEnv = () => {
   let closeCalls = 0;
   let resumeShouldFail = false;
   let streamHandler: () => Promise<MediaStream> = () => Promise.resolve(stream);
+  let workletSupported = true;
+  let addModuleShouldFail = false;
+  let nodeShouldFail = false;
+  let addModuleGate: Promise<void> | null = null;
+  const addModuleCalls: string[] = [];
 
   const connections: { from: string; to: unknown }[] = [];
   const disconnected: string[] = [];
@@ -56,8 +61,70 @@ const makeAudioEnv = () => {
     return streamHandler();
   };
 
+  class FakePort {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    posted: unknown[] = [];
+    transfers: (Transferable[] | undefined)[] = [];
+
+    postMessage(message: unknown, transfer?: Transferable[]) {
+      this.posted.push(message);
+      this.transfers.push(transfer);
+    }
+
+    emit(data: unknown) {
+      this.onmessage?.({ data } as unknown as MessageEvent);
+    }
+  }
+
+  class FakeAudioWorkletNode {
+    port = new FakePort();
+    onprocessorerror: (() => void) | null = null;
+    name: string;
+    options: AudioWorkletNodeOptions | undefined;
+
+    constructor(_context: unknown, name: string, options?: AudioWorkletNodeOptions) {
+      if (nodeShouldFail) throw new Error('worklet node failed');
+      this.name = name;
+      this.options = options;
+      workletNodes.push(this);
+    }
+
+    connect(target: unknown) {
+      connections.push({ from: 'worklet', to: target });
+    }
+
+    disconnect() {
+      disconnected.push('worklet');
+    }
+
+    emit(data: unknown) {
+      this.port.emit(data);
+    }
+
+    triggerProcessorError() {
+      this.onprocessorerror?.();
+    }
+  }
+  const workletNodes: FakeAudioWorkletNode[] = [];
+
+  const destination = { kind: 'destination' };
+
   class FakeAudioContext {
     sampleRate = 48000;
+    destination = destination;
+    audioWorklet: { addModule: (url: string) => Promise<void> } | undefined;
+
+    constructor() {
+      this.audioWorklet = workletSupported
+        ? {
+            addModule: (url: string) => {
+              addModuleCalls.push(url);
+              if (addModuleShouldFail) return Promise.reject(new Error('addModule failed'));
+              return addModuleGate ?? Promise.resolve();
+            },
+          }
+        : undefined;
+    }
 
     resume(): Promise<void> {
       if (resumeShouldFail) return Promise.reject(new Error('resume failed'));
@@ -118,6 +185,7 @@ const makeAudioEnv = () => {
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
   vi.stubGlobal('AudioContext', FakeAudioContext);
   vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
+  vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode);
 
   return {
     stream,
@@ -130,6 +198,21 @@ const makeAudioEnv = () => {
     setStreamHandler: (handler: () => Promise<MediaStream>) => {
       streamHandler = handler;
     },
+    setWorkletSupported: (supported: boolean) => {
+      workletSupported = supported;
+    },
+    setAddModuleShouldFail: (fail: boolean) => {
+      addModuleShouldFail = fail;
+    },
+    setNodeShouldFail: (fail: boolean) => {
+      nodeShouldFail = fail;
+    },
+    setAddModuleGate: (gate: Promise<void> | null) => {
+      addModuleGate = gate;
+    },
+    addModuleCalls: () => addModuleCalls,
+    workletNodes: () => workletNodes,
+    destination,
     connections,
     disconnected,
     sources,
@@ -280,5 +363,173 @@ describe('AudioEngine lifecycle', () => {
     expect(pausedBlob?.size).toBeGreaterThan(0);
     expect(recorder.state).toBe('inactive');
     engine.dispose();
+  });
+});
+
+describe('AudioEngine raw PCM capture', () => {
+  it('loads the worklet once lazily, wires the raw graph, and concatenates chunks by frame', async () => {
+    const env = makeAudioEnv();
+    const engine = new AudioEngine();
+    await engine.requestMic();
+    expect(env.addModuleCalls()).toHaveLength(0);
+
+    await engine.startCapture();
+    expect(env.addModuleCalls()).toHaveLength(1);
+    expect(env.addModuleCalls()[0].length).toBeGreaterThan(0);
+    expect(env.workletNodes()).toHaveLength(1);
+    const node = env.workletNodes()[0];
+    expect(node.name).toBe('pcm-capture');
+    expect(node.options).toEqual({
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 1,
+      channelCountMode: 'explicit',
+    });
+    expect(env.connections).toEqual([
+      { from: 'source', to: env.gains[0] },
+      { from: 'gain', to: env.analysers[0] },
+      { from: 'source', to: node },
+      { from: 'worklet', to: env.gains[1] },
+      { from: 'gain', to: env.destination },
+    ]);
+    expect(env.gains[0].gain.value).toBe(ANALYSIS_GAIN);
+    expect(env.gains[1].gain.value).toBe(0);
+    expect(node.port.posted).toEqual([{ type: 'start' }]);
+
+    node.emit({ type: 'chunk', frame: 1002, samples: new Float32Array([0.125]) });
+    node.emit({ type: 'chunk', frame: 1000, samples: new Float32Array([0.25, -0.5]) });
+    const stopPromise = engine.stopCapture();
+    expect(node.port.posted[node.port.posted.length - 1]).toEqual({ type: 'stop' });
+    node.emit({ type: 'stopped' });
+    const capture = await stopPromise;
+    expect(capture).not.toBeNull();
+    if (!capture) throw new Error('expected capture');
+    expect(capture.sampleRate).toBe(48000);
+    expect(capture.startFrame).toBe(1000);
+    expect(Array.from(capture.samples)).toEqual([0.25, -0.5, 0.125]);
+
+    await engine.startCapture();
+    expect(env.addModuleCalls()).toHaveLength(1);
+    expect(env.workletNodes()).toHaveLength(1);
+    expect(node.port.posted[node.port.posted.length - 1]).toEqual({ type: 'start' });
+    node.emit({ type: 'chunk', frame: 2000, samples: new Float32Array([1, 2, 3, 4]) });
+    const secondStop = engine.stopCapture();
+    node.emit({ type: 'stopped' });
+    const secondCapture = await secondStop;
+    expect(secondCapture).not.toBeNull();
+    if (!secondCapture) throw new Error('expected second capture');
+    expect(secondCapture.startFrame).toBe(2000);
+    expect(Array.from(secondCapture.samples)).toEqual([1, 2, 3, 4]);
+
+    engine.dispose();
+    expect(env.disconnected).toContain('worklet');
+    expect(env.disconnected).toContain('source');
+  });
+
+  it('fills frame gaps with silence and returns null when no chunks were captured', async () => {
+    const env = makeAudioEnv();
+    const engine = new AudioEngine();
+    await engine.requestMic();
+    expect(await engine.stopCapture()).toBeNull();
+
+    await engine.startCapture();
+    const node = env.workletNodes()[0];
+    node.emit({ type: 'chunk', frame: 500, samples: new Float32Array([1, 2]) });
+    node.emit({ type: 'chunk', frame: 505, samples: new Float32Array([3]) });
+    const stopPromise = engine.stopCapture();
+    node.emit({ type: 'stopped' });
+    const capture = await stopPromise;
+    expect(capture).not.toBeNull();
+    if (!capture) throw new Error('expected capture');
+    expect(capture.startFrame).toBe(500);
+    expect(Array.from(capture.samples)).toEqual([1, 2, 0, 0, 0, 3]);
+
+    await engine.startCapture();
+    const emptyStop = engine.stopCapture();
+    node.emit({ type: 'stopped' });
+    await expect(emptyStop).resolves.toBeNull();
+    engine.dispose();
+  });
+
+  it('rejects concurrent start and stop operations', async () => {
+    const env = makeAudioEnv();
+    const engine = new AudioEngine();
+    await engine.requestMic();
+
+    const firstStart = engine.startCapture();
+    await expect(engine.startCapture()).rejects.toThrow(/already in progress/);
+    await firstStart;
+
+    const firstStop = engine.stopCapture();
+    await expect(engine.stopCapture()).rejects.toThrow(/already in progress/);
+    env.workletNodes()[0].emit({ type: 'stopped' });
+    await expect(firstStop).resolves.toBeNull();
+    engine.dispose();
+  });
+
+  it('reports unsupported worklets, load failures, and node init failures without breaking the mic', async () => {
+    const env = makeAudioEnv();
+    env.setWorkletSupported(false);
+    const engine = new AudioEngine();
+    await engine.requestMic();
+    await expect(engine.startCapture()).rejects.toThrow(/not supported/);
+    expect(engine.state).toBe('on');
+    expect(env.workletNodes()).toHaveLength(0);
+    engine.dispose();
+
+    const env2 = makeAudioEnv();
+    env2.setAddModuleShouldFail(true);
+    const engine2 = new AudioEngine();
+    await engine2.requestMic();
+    await expect(engine2.startCapture()).rejects.toThrow(/module could not be loaded/);
+    env2.setAddModuleShouldFail(false);
+    await engine2.startCapture();
+    expect(env2.addModuleCalls()).toHaveLength(2);
+    engine2.dispose();
+
+    const env3 = makeAudioEnv();
+    env3.setNodeShouldFail(true);
+    const engine3 = new AudioEngine();
+    await engine3.requestMic();
+    await expect(engine3.startCapture()).rejects.toThrow(/could not be initialised/);
+    engine3.dispose();
+  });
+
+  it('rejects stop on invalid chunks and processor errors', async () => {
+    const env = makeAudioEnv();
+    const engine = new AudioEngine();
+    await engine.requestMic();
+    await engine.startCapture();
+    const node = env.workletNodes()[0];
+    const stopPromise = engine.stopCapture();
+    node.emit({ type: 'chunk', frame: 0, samples: new Float32Array([1]) });
+    node.emit({ type: 'chunk', frame: 1, samples: 'bad' });
+    await expect(stopPromise).rejects.toThrow(/invalid chunk/);
+    expect(engine.state).toBe('on');
+    engine.dispose();
+
+    const env2 = makeAudioEnv();
+    const engine2 = new AudioEngine();
+    await engine2.requestMic();
+    await engine2.startCapture();
+    env2.workletNodes()[0].triggerProcessorError();
+    await expect(engine2.stopCapture()).rejects.toThrow(/processor failed/);
+    engine2.dispose();
+  });
+
+  it('rejects a pending stop on dispose and cleans up capture nodes', async () => {
+    const env = makeAudioEnv();
+    const engine = new AudioEngine();
+    await engine.requestMic();
+    await engine.startCapture();
+    const stopPromise = engine.stopCapture();
+    engine.dispose();
+    await expect(stopPromise).rejects.toThrow(/disposed/);
+    expect(env.disconnected).toContain('worklet');
+    expect(env.trackStopCalls()).toBe(1);
+    expect(env.closeCalls()).toBe(1);
+    await expect(engine.stopCapture()).resolves.toBeNull();
+    await expect(engine.startCapture()).rejects.toThrow(/not ready/);
   });
 });
